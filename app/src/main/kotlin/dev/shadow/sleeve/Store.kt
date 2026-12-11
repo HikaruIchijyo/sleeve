@@ -137,6 +137,13 @@ class Store(private val ctx: Context) {
         runCatching { imageFile(cardId, name).delete() }
     }
 
+    fun replaceImage(cardId: String, name: String, bmp: Bitmap): Boolean = runCatching {
+        val f = imageFile(cardId, name)
+        f.parentFile?.mkdirs()
+        FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        true
+    }.getOrDefault(false)
+
     private fun scaleBitmap(src: Bitmap, max: Int): Bitmap {
         val w = src.width; val h = src.height; val m = maxOf(w, h)
         if (m <= max) return src

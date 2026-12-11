@@ -151,6 +151,8 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
     val ctx = LocalContext.current; val view = LocalView.current
     var big by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
+    var viewPhoto by remember { mutableStateOf<String?>(null) }
+    var photoVer by remember { mutableIntStateOf(0) }
     // Max brightness + keep-awake while a code is on screen.
     DisposableEffect(Unit) {
         val win = (ctx as Activity).window
@@ -176,18 +178,18 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
                 Text(if (card.images.size == 2) "Front & back" else "Photos / documents", style = T.titleMedium)
                 if (card.images.size == 2) {
                     card.images.forEachIndexed { idx, name ->
-                        val bmp = remember(name, card.id) { runCatching { BitmapFactory.decodeFile(store.imageFile(card.id, name).path)?.asImageBitmap() }.getOrNull() }
+                        val bmp = remember(name, card.id, photoVer) { runCatching { BitmapFactory.decodeFile(store.imageFile(card.id, name).path)?.asImageBitmap() }.getOrNull() }
                         if (bmp != null) {
                             Text(if (idx == 0) "Front" else "Back", style = T.bodySmall)
-                            Image(bmp, if (idx == 0) "Front of ${card.title}" else "Back of ${card.title}", Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)), contentScale = ContentScale.FillWidth)
+                            Image(bmp, if (idx == 0) "Front of ${card.title}" else "Back of ${card.title}", Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { viewPhoto = name }, contentScale = ContentScale.FillWidth)
                         }
                     }
                 } else {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         card.images.forEach { name ->
-                            val bmp = remember(name, card.id) { runCatching { BitmapFactory.decodeFile(store.imageFile(card.id, name).path)?.asImageBitmap() }.getOrNull() }
+                            val bmp = remember(name, card.id, photoVer) { runCatching { BitmapFactory.decodeFile(store.imageFile(card.id, name).path)?.asImageBitmap() }.getOrNull() }
                             if (bmp != null) {
-                                Image(bmp, "Card photo", Modifier.height(220.dp).clip(RoundedCornerShape(16.dp)), contentScale = ContentScale.Fit)
+                                Image(bmp, "Card photo", Modifier.height(220.dp).clip(RoundedCornerShape(16.dp)).clickable { viewPhoto = name }, contentScale = ContentScale.Fit)
                             }
                         }
                     }
@@ -227,6 +229,16 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
             Pill("Delete", false) { confirm = true }
         }
     }
+    val photoName = viewPhoto
+    if (photoName != null) {
+        val f = store.imageFile(card.id, photoName)
+        PhotoViewer(
+            file = f,
+            canEdit = true,
+            onClose = { viewPhoto = null },
+            onSave = { bmp -> store.replaceImage(card.id, photoName, bmp); photoVer++; viewPhoto = null }
+        )
+    }
     if (big) Box(Modifier.fillMaxSize().background(Color.White).clickable { big = false }, Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             CodeFoot(card, Modifier.fillMaxWidth().padding(24.dp))
@@ -251,6 +263,8 @@ fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
     val ctx = LocalContext.current
     var scanMsg by remember { mutableStateOf("") }
     var imgMsg by remember { mutableStateOf("") }
+    var viewPhoto by remember { mutableStateOf<String?>(null) }
+    var photoVer by remember { mutableIntStateOf(0) }
     val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val hit = runCatching {
@@ -270,6 +284,18 @@ fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
             if (added.isNotEmpty()) { c = c.copy(images = c.images + added); imgMsg = "Imported ${added.size} page(s) from PDF." }
             else imgMsg = "Couldn't read that PDF."
         }
+    }
+
+    val photoName = viewPhoto
+    if (photoName != null) {
+        val f = store.imageFile(c.id, photoName)
+        PhotoViewer(
+            file = f,
+            canEdit = true,
+            onClose = { viewPhoto = null },
+            onSave = { bmp -> store.replaceImage(c.id, photoName, bmp); photoVer++; viewPhoto = null }
+        )
+        return
     }
 
     if (scanning) {
@@ -327,14 +353,26 @@ fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
             Pill("Import PDF", false) { addPdf.launch(arrayOf("application/pdf")) }
         }
         if (c.images.isNotEmpty()) {
+            Text("Tap photo to view/crop. Use arrows to reorder (front/back).", style = T.bodySmall)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                c.images.forEach { name ->
-                    val bmp = remember(name, c.id) { runCatching { BitmapFactory.decodeFile(store.imageFile(c.id, name).path)?.asImageBitmap() }.getOrNull() }
-                    Box(Modifier.size(110.dp, 76.dp).clip(RoundedCornerShape(14.dp)).background(Color(0x22FFFFFF))) {
-                        if (bmp != null) Image(bmp, "Card photo", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(28.dp).clip(CircleShape).background(Color(0xCC000000)).clickable {
-                            store.removeImage(c.id, name); c = c.copy(images = c.images.filterNot { it == name })
-                        }, Alignment.Center) { Text("×", color = Color.White, style = T.bodySmall) }
+                c.images.forEachIndexed { idx, name ->
+                    val bmp = remember(name, c.id, photoVer) { runCatching { BitmapFactory.decodeFile(store.imageFile(c.id, name).path)?.asImageBitmap() }.getOrNull() }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.size(110.dp, 76.dp).clip(RoundedCornerShape(14.dp)).background(Color(0x22FFFFFF)).clickable { viewPhoto = name }) {
+                            if (bmp != null) Image(bmp, "Card photo", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(28.dp).clip(CircleShape).background(Color(0xCC000000)).clickable {
+                                store.removeImage(c.id, name); c = c.copy(images = c.images.filterNot { it == name })
+                            }, Alignment.Center) { Text("×", color = Color.White, style = T.bodySmall) }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (idx > 0) Text("‹", color = Stream.Muted, modifier = Modifier.clickable {
+                                val m = c.images.toMutableList(); val t = m[idx - 1]; m[idx - 1] = m[idx]; m[idx] = t; c = c.copy(images = m)
+                            }.padding(horizontal = 6.dp, vertical = 2.dp), style = T.bodySmall)
+                            Text(if (idx == 0) "Front" else if (idx == 1 && c.images.size == 2) "Back" else "${idx + 1}", color = Stream.Muted, style = T.bodySmall)
+                            if (idx < c.images.lastIndex) Text("›", color = Stream.Muted, modifier = Modifier.clickable {
+                                val m = c.images.toMutableList(); val t = m[idx + 1]; m[idx + 1] = m[idx]; m[idx] = t; c = c.copy(images = m)
+                            }.padding(horizontal = 6.dp, vertical = 2.dp), style = T.bodySmall)
+                        }
                     }
                 }
             }
@@ -452,7 +490,7 @@ fun SettingsScreen(store: Store, onImported: (Card?) -> Unit) {
 
         Section("About") {
             Text("Sleeve", style = T.titleLarge)
-            Text("Version 0.1.5", style = T.bodyMedium)
+            Text("Version 0.1.6", style = T.bodyMedium)
             Text("A modern card wallet for passes, loyalty cards, tickets and IDs. Your data stays on this device.", style = T.bodySmall)
             Text("Derived from OSS-DocumentScanner Card Wallet (MIT) by Martin Guillon / Akylas. Sleeve rework by HikaruIchijyo.", style = T.bodySmall)
         }

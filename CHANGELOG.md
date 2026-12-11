@@ -1,8 +1,18 @@
 # Changelog
 
-All notable changes to Sleeve are documented here.
+Pre-release changelog for Sleeve.
 
-## [0.1.5] - 2026-12-11
+## [0.1.6] - 2026-12-11 (pre-release)
+
+### Added
+- Full-screen photo viewer (tap any card photo).
+- Photo adjust/crop in viewer (pinch to zoom, drag to position, save).
+- Photo reorder in editor (move front/back order).
+
+### Changed
+- Editor photo thumbnails now open viewer and show front/back labels.
+
+## [0.1.5] - 2026-12-11 (pre-release)
 
 ### Added
 - Apple Wallet-style **Stack** view (overlapping cards) as default.
@@ -11,12 +21,12 @@ All notable changes to Sleeve are documented here.
 - OSS Card Wallet / OSS-DocumentScanner backup import now imports card images too (not just metadata/codes).
 - Accept image-only backup cards (ID/passport/vehicle cards with no barcode).
 
-## [0.1.4] - 2026-12-11
+## [0.1.4] - 2026-12-11 (pre-release)
 
 ### Fixed
 - Build fix: renamed view-style setter to avoid JVM signature clash.
 
-## [0.1.3] - 2026-12-11
+## [0.1.3] - 2026-12-11 (pre-release)
 
 ### Added
 - Wallet view styles: **Cards**, **Grid**, and **List** (wallet toggle + Settings).
@@ -29,7 +39,7 @@ All notable changes to Sleeve are documented here.
 - README fully revamped; credits simplified to OSS-DocumentScanner.
 - Changelog cleaned up.
 
-## [0.1.2] - 2026-12-11
+## [0.1.2] - 2026-12-11 (pre-release)
 
 ### Added
 - Photo and PDF attachments for cards (for ID, passport, vehicle, and other no-code cards).
@@ -38,7 +48,7 @@ All notable changes to Sleeve are documented here.
 ### Changed
 - Card details show attached photos/documents alongside code details.
 
-## [0.1.1] - 2026-12-11
+## [0.1.1] - 2026-12-11 (pre-release)
 
 ### Added
 - Live camera scan (CameraX + ZXing) to detect QR/barcodes and autofill card value/format.
@@ -52,7 +62,7 @@ All notable changes to Sleeve are documented here.
 ### Changed
 - Card details show the code in a dedicated section with full-screen scan view.
 
-## [0.1.0] - 2026-12-11
+## [0.1.0] - 2026-12-11 (pre-release)
 
 ### Added
 - Initial Sleeve release (Kotlin + Jetpack Compose).
