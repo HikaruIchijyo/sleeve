@@ -299,7 +299,7 @@ fun SettingsScreen(store: Store, onImported: (Card?) -> Unit) {
             Text("Card order", style = T.titleMedium)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("manual" to "Manual", "newest" to "Newest", "name" to "Name", "favourites" to "Favourites").forEach { (k, label) ->
-                    Chip(label, store.sortBy == k) { store.setSortBy(k) }
+                    Chip(label, store.sortBy == k) { store.setSortOrder(k) }
                 }
             }
         }

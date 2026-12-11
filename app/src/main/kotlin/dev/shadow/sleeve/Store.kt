@@ -62,7 +62,7 @@ class Store(private val ctx: Context) {
     fun addFolder(name: String) { if (name.isNotBlank()) { folders = folders + Folder(UUID.randomUUID().toString(), name.trim()); save() } }
     fun setHidePreviewsEnabled(v: Boolean) { hidePreviews = v; prefs.edit().putBoolean("hide", v).apply() }
     fun setTrueBlackEnabled(v: Boolean) { trueBlack = v; prefs.edit().putBoolean("trueBlack", v).apply() }
-    fun setSortBy(v: String) { sortBy = v; prefs.edit().putString("sortBy", v).apply() }
+    fun setSortOrder(v: String) { sortBy = v; prefs.edit().putString("sortBy", v).apply() }
     fun setAutoBackupEnabled(v: Boolean) { autoBackup = v; prefs.edit().putBoolean("autoBackup", v).apply(); if (v && backupUri.isNotBlank()) backupNow() }
     fun setBackupUri(uri: Uri?) {
         backupUri = uri?.toString().orEmpty()
