@@ -70,4 +70,113 @@ class Store(ctx: Context) {
         )
         upsert(card); card
     }.getOrNull()
+
+    /** Imports cards from an OSS DocumentScanner / OSS Card Wallet backup zip. */
+    fun importOssBackup(bytes: ByteArray): Int = runCatching {
+        val entries = mutableMapOf<String, ByteArray>()
+        ZipInputStream(bytes.inputStream()).use { z ->
+            generateSequence { z.nextEntry }.forEach { e -> if (!e.isDirectory) entries[e.name] = z.readBytes() }
+        }
+        // folders.json -> name map
+        val folderNames = mutableMapOf<String, String>() // id string -> name
+        entries["folders.json"]?.let { b ->
+            runCatching {
+                val arr = JSONArray(b.decodeToString())
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.opt("id")?.toString().orEmpty(); val name = o.optString("name")
+                    if (id.isNotBlank() && name.isNotBlank()) folderNames[id] = name
+                }
+            }
+        }
+        var added = 0
+        entries.filterKeys { it.endsWith("/data.json") || it == "data.json" }.forEach { (_, b) ->
+            val o = runCatching { JSONObject(b.decodeToString()) }.getOrNull() ?: return@forEach
+            val card = cardFromOssDoc(o, folderNames) ?: return@forEach
+            if (cards.none { it.id == card.id }) { upsert(card); added++ }
+        }
+        // Some backups may store documents as top-level json objects named differently; fallback: scan all jsons.
+        if (added == 0) {
+            entries.filterKeys { it.endsWith(".json") && it != "folders.json" && !it.contains("metadata") }.forEach { (_, b) ->
+                val o = runCatching { JSONObject(b.decodeToString()) }.getOrNull() ?: return@forEach
+                if (!o.has("pages") && !o.has("name")) return@forEach
+                val card = cardFromOssDoc(o, folderNames) ?: return@forEach
+                if (cards.none { it.id == card.id }) { upsert(card); added++ }
+            }
+        }
+        added
+    }.getOrDefault(0)
+
+    private fun cardFromOssDoc(o: JSONObject, folderNames: Map<String, String>): Card? {
+        val name = o.optString("name").ifBlank { o.optString("title") }
+        val pages = o.optJSONArray("pages")
+        // find first qrcode across pages
+        var value = ""; var format = "QR_CODE"
+        if (pages != null) {
+            outer@ for (i in 0 until pages.length()) {
+                val p = pages.optJSONObject(i) ?: continue
+                val qrs = p.optJSONArray("qrcode") ?: continue
+                for (j in 0 until qrs.length()) {
+                    val q = qrs.optJSONObject(j) ?: continue
+                    val text = q.optString("text").ifBlank { q.optString("value") }
+                    if (text.isNotBlank()) { value = text; format = mapOssFormat(q.optString("format")); break@outer }
+                }
+            }
+        }
+        // also accept flat barcode fields
+        if (value.isBlank()) {
+            value = o.optString("barcodeValue").ifBlank { o.optString("qrcode") }
+            if (value.isNotBlank()) format = mapOssFormat(o.optString("barcodeFormat").ifBlank { o.optString("format") })
+        }
+        if (name.isBlank() && value.isBlank()) return null
+        val id = o.optString("id", UUID.randomUUID().toString())
+        val extra = o.optJSONObject("extra")
+        val org = extra?.optString("org").orEmpty().ifBlank { extra?.optString("organization").orEmpty() }
+        val type = extra?.optString("type").orEmpty().ifBlank { "Other" }
+        val notes = extra?.optString("notes").orEmpty()
+        val expiry = extra?.optString("expiry").orEmpty()
+        // map folder id to local folder (create by name if needed)
+        val folderIds = o.optJSONArray("folders")
+        var folderId = ""
+        if (folderIds != null && folderIds.length() > 0) {
+            val fid = folderIds.opt(0)?.toString().orEmpty()
+            val fname = folderNames[fid]
+            if (!fname.isNullOrBlank()) {
+                val existing = folders.firstOrNull { it.name.equals(fname, true) }
+                folderId = if (existing != null) existing.id else {
+                    val nf = Folder(UUID.randomUUID().toString(), fname)
+                    folders = folders + nf; nf.id
+                }
+            }
+        }
+        return Card(
+            id = id, title = name.ifBlank { "Imported card" }, org = org,
+            type = if (type in Card.TYPES) type else "Other",
+            style = (kotlin.math.abs(id.hashCode()) % Stream.Ways.size),
+            format = format, value = value, notes = notes, folderId = folderId,
+            favourite = o.optBoolean("favourite", false), expiry = expiry,
+            created = o.optLong("createdDate", o.optLong("created", System.currentTimeMillis())),
+        )
+    }
+
+    private fun mapOssFormat(raw: String): String {
+        val f = raw.trim().uppercase().replace('-', '_').replace(' ', '_')
+        return when {
+            f.isEmpty() -> "QR_CODE"
+            f in setOf("QR_CODE", "QRCODE", "QR") -> "QR_CODE"
+            f in setOf("CODE_128", "CODE128") -> "CODE_128"
+            f in setOf("EAN_13", "EAN13") -> "EAN_13"
+            f in setOf("EAN_8", "EAN8") -> "EAN_13" // closest we render; EAN-8 still decodes as EAN_8 name
+            f in setOf("UPC_A", "UPCA") -> "UPC_A"
+            f in setOf("UPC_E", "UPCE") -> "UPC_A"
+            f in setOf("CODE_39", "CODE39") -> "CODE_39"
+            f in setOf("PDF_417", "PDF417") -> "PDF_417"
+            f in setOf("AZTEC") -> "AZTEC"
+            f in setOf("DATA_MATRIX", "DATAMATRIX") -> "DATA_MATRIX"
+            f in setOf("ITF") -> "CODE_128"
+            f in setOf("CODABAR") -> "CODE_128"
+            Card.FORMATS.any { it.first == f } -> f
+            else -> "QR_CODE"
+        }
+    }
 }

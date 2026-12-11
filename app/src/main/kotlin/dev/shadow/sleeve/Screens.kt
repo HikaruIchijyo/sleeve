@@ -115,8 +115,19 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
             RoundBtn(if (card.favourite) "♥" else "♡", "Toggle favourite", if (card.favourite) Stream.Lime else Stream.Text) { store.toggleFav(card) }
         }
         Spacer(Modifier.height(20.dp))
-        Box(Modifier.clip(RoundedCornerShape(26.dp)).clickable { if (card.hasCode) big = true }) { PassCard(card, foot = true) }
-        if (card.hasCode) Text("Tap the code to enlarge", style = T.bodySmall, modifier = Modifier.padding(top = 8.dp, start = 6.dp))
+        Box(Modifier.clip(RoundedCornerShape(26.dp))) { PassCard(card, foot = false) }
+        if (card.hasCode) {
+            Spacer(Modifier.height(16.dp))
+            Column(Modifier.fillMaxWidth().glass().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Code", style = T.titleMedium)
+                    Text(card.formatLabel, style = T.bodySmall)
+                }
+                Box(Modifier.clip(RoundedCornerShape(18.dp)).clickable { big = true }) { CodeFoot(card) }
+                Text(card.value, style = T.bodyMedium)
+                Text("Tap the code to show it full screen for scanning.", style = T.bodySmall)
+            }
+        }
         Spacer(Modifier.height(16.dp))
         Column(Modifier.fillMaxWidth().glass().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Type", style = T.bodySmall); Text(card.type, style = T.bodyMedium) }
@@ -235,7 +246,14 @@ fun SettingsScreen(store: Store, onImported: (Card?) -> Unit) {
             val bytes = runCatching { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }.getOrNull()
             msg = when {
                 bytes == null -> "Couldn't read that file"
-                bytes.firstOrNull() == 'P'.code.toByte() -> store.importPkPass(bytes)?.let { onImported(it); "Pass imported" } ?: "That isn't a valid .pkpass"
+                bytes.size >= 2 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte() -> {
+                    val pk = store.importPkPass(bytes)
+                    if (pk != null) { onImported(pk); "Pass imported" }
+                    else {
+                        val n = store.importOssBackup(bytes)
+                        if (n > 0) "Imported $n card(s) from OSS Card Wallet backup" else "That isn't a supported pass or backup"
+                    }
+                }
                 store.importJson(bytes.decodeToString()) -> "Backup restored"
                 else -> "That isn't a Sleeve backup"
             }
@@ -251,7 +269,7 @@ fun SettingsScreen(store: Store, onImported: (Card?) -> Unit) {
         }
         Column(Modifier.fillMaxWidth().glass().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Backup", style = T.titleMedium)
-            Text("Export to JSON, restore it later, or import an Apple Wallet .pkpass.", style = T.bodySmall)
+            Text("Export to JSON, restore it later, or import an Apple Wallet .pkpass / OSS Card Wallet backup.", style = T.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Pill("Export") { export.launch("sleeve-backup.json") }
                 Pill("Import", false) { import.launch(arrayOf("*/*")) }
