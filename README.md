@@ -25,7 +25,7 @@ No account. No tracking. No network.
 ### Wallet
 - Store loyalty, gift, ticket, boarding, membership, transit, ID, vehicle, and passport cards.
 - Fast search, favourites, folders, and manual/newest/name sorting.
-- Multiple view styles: **Cards**, **Grid**, and **List**.
+- Multiple view styles: **Apple Wallet-style stack**, **Cards**, **Grid**, and **List**.
 - Photo-front cards for IDs/vehicle cards (no more blank placeholders).
 
 ### Codes & scanning
@@ -36,14 +36,17 @@ No account. No tracking. No network.
 
 ### Photos & documents
 - Attach photos for cards without codes (ID/passport/vehicle cards).
+- Camera capture from the editor with best-effort on-device auto-crop.
 - Import PDF pages as card images (on-device rendering).
-- Two-sided card layout (Front & Back) in details.
+- Full-screen photo viewer with manual crop/rotate and reorder (front/back).
 
 ### Import & backup
 - Import Apple Wallet `.pkpass` files.
 - Import OSS Card Wallet / OSS-DocumentScanner backup `.zip` files.
 - Manual JSON export/import.
-- Auto backup to a selected JSON file (SAF), with backup status.
+- Auto backup to a selected JSON file or SAF folder, with backup status.
+- Optional encrypted backups (AES-256-GCM, password-based).
+- Import mode: merge or replace duplicates.
 
 ### Privacy & appearance
 - 100% offline local storage.
@@ -51,6 +54,7 @@ No account. No tracking. No network.
 - True black (AMOLED) option.
 - Material You themed launcher icon (Android 13+).
 - Stream-inspired dark UI.
+- Sectioned settings (Appearance, Security, Backup, About).
 
 ## Download
 

@@ -1,75 +1,80 @@
 # Changelog
 
-Pre-release changelog for Sleeve.
+All notable changes to Sleeve are documented here.
 
-## [0.1.6] - 2026-12-11 (pre-release)
-
-### Added
-- Full-screen photo viewer (tap any card photo).
-- Photo adjust/crop in viewer (pinch to zoom, drag to position, save).
-- Photo reorder in editor (move front/back order).
-
-### Changed
-- Editor photo thumbnails now open viewer and show front/back labels.
-
-## [0.1.5] - 2026-12-11 (pre-release)
+## 0.1.7 (pre-release)
 
 ### Added
-- Apple Wallet-style **Stack** view (overlapping cards) as default.
+- Settings split into separate category screens: Appearance, Security, Backup, and About.
+- Backup folder selection (SAF folder) for automatic backups, plus manual "Back up now".
+- Optional encrypted backups (AES-256-GCM, password-based) for export and automatic backups.
+- Import mode option: merge or replace when restoring/importing backups.
+- Camera photo capture in the card editor with best-effort auto-crop for IDs/documents.
 
 ### Fixed
-- OSS Card Wallet / OSS-DocumentScanner backup import now imports card images too (not just metadata/codes).
-- Accept image-only backup cards (ID/passport/vehicle cards with no barcode).
+- Re-importing an OSS Card Wallet backup no longer reports "not supported" when cards were already imported; duplicates are reported clearly.
+- Sleeve JSON import trims UTF-8 BOM and supports encrypted backup files.
 
-## [0.1.4] - 2026-12-11 (pre-release)
+### Notes
+- Auto-crop is a lightweight on-device heuristic (no ML model). You can still adjust/crop photos manually in the photo viewer.
+- Encrypted backups use a Sleeve JSON wrapper and require the backup password to restore.
+
+## 0.1.6 (pre-release)
+
+### Added
+- Full-screen photo viewer for card images.
+- Manual crop & rotate editor for card photos (saves over the original image).
+- Photo reorder controls in the card editor (move left/right) so front/back order is easy to fix.
+
+### Changed
+- Image cards now prefer the selected front image.
+- Pre-release changelog and README refreshed.
+
+## 0.1.5 (pre-release)
 
 ### Fixed
-- Build fix: renamed view-style setter to avoid JVM signature clash.
-
-## [0.1.3] - 2026-12-11 (pre-release)
+- OSS Card Wallet backup import now also imports attached card images from the backup.
 
 ### Added
-- Wallet view styles: **Cards**, **Grid**, and **List** (wallet toggle + Settings).
-- Front & back layout for two-sided ID/vehicle cards in details.
-- Card types: `Vehicle` and `Passport`.
+- Default card view switched to an Apple Wallet-style stacked view.
+- Separate "Scannable code" section in card details, with the QR/barcode shown on its own.
+
+## 0.1.4 (pre-release)
+
+### Fixed
+- Fixed a Kotlin compile clash in settings (`setViewStyle` JVM signature collision).
+
+## 0.1.3 (pre-release)
+
+### Added
+- Extra wallet view styles: Apple Wallet-style stack, cards, grid, and list.
+- Image-front card rendering when a card has no QR/barcode but has photos.
+- Larger two-sided photo layout in card details.
+
+## 0.1.2 (pre-release)
+
+### Added
+- Photo and PDF attachments for cards (IDs, passports, vehicle cards, or any card without QR/barcode).
+- Vehicle and Passport card types.
+- Two-sided/front-image display in card details.
 
 ### Changed
-- Photo cards now show their front image on the wallet/detail card instead of a blank placeholder.
-- Launcher icon switched to an adaptive icon with Android 13+ Material You (monochrome) support.
-- README fully revamped; credits simplified to OSS-DocumentScanner.
-- Changelog cleaned up.
+- Card details show attached images/PDF pages instead of an empty QR placeholder when no code is present.
 
-## [0.1.2] - 2026-12-11 (pre-release)
+## 0.1.1 (pre-release)
 
 ### Added
-- Photo and PDF attachments for cards (for ID, passport, vehicle, and other no-code cards).
-- PDF import renders pages on-device (Android PdfRenderer) and stores them as card images.
+- Camera barcode/QR scanning when adding or editing a card (ZXing, on-device).
+- "From photo" import to detect QR/barcodes from existing images (including ID cards with PDF417/Aztec codes).
+- Import support for OSS Card Wallet / OSS-DocumentScanner backup ZIP files.
+- Categorized settings screen (Appearance, Security, Backup, About).
+- Automatic local JSON backup to a user-selected file (Storage Access Framework).
+- True black appearance option and wallet view/sort options.
 
 ### Changed
-- Card details show attached photos/documents alongside code details.
+- Card details now show a dedicated "Scannable code" section so codes can be scanned easily.
+- README updated with feature overview, import/backup notes, and credits.
 
-## [0.1.1] - 2026-12-11 (pre-release)
-
-### Added
-- Live camera scan (CameraX + ZXing) to detect QR/barcodes and autofill card value/format.
-- “From photo” scan to detect QR/barcodes from existing images (including PDF417/ID barcodes).
-- OSS Card Wallet / OSS-DocumentScanner backup (`.zip`) import.
-- Categorized Settings (Appearance, Security, Backup, About).
-- Auto backup to a selected JSON file (SAF), with “Back up now” and last-backup status.
-- True black (AMOLED) appearance option.
-- Card sort options (Manual, Newest, Name, Favourites).
-
-### Changed
-- Card details show the code in a dedicated section with full-screen scan view.
-
-## [0.1.0] - 2026-12-11 (pre-release)
-
-### Added
-- Initial Sleeve release (Kotlin + Jetpack Compose).
-- Local card wallet for loyalty, gift, ticket, boarding, membership, transit, and ID cards.
-- QR/barcode rendering offline (ZXing): QR, Code 128, EAN-13, Code 39, PDF417, Aztec, Data Matrix, UPC-A.
-- Card editor with live preview, color styles, folders, favourites, search, and notes.
-- Apple Wallet `.pkpass` import.
-- JSON export/import backup.
-- Screenshot/recents preview protection toggle.
-- Stream-inspired dark UI.
+### Notes
+- This is a pre-release APK built by GitHub Actions.
+- Sleeve is local-first: card data stays on-device.

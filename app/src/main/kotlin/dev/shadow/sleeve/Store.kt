@@ -17,6 +17,16 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+import java.util.zip.ZipEntry
+import java.io.ByteArrayOutputStream
+import android.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
+import java.security.SecureRandom
 
 /** Local JSON store. No network, no accounts. Same document shape as the Java build. */
 class Store(private val ctx: Context) {
@@ -28,9 +38,15 @@ class Store(private val ctx: Context) {
     var trueBlack by mutableStateOf(prefs.getBoolean("trueBlack", false)); private set
     var autoBackup by mutableStateOf(prefs.getBoolean("autoBackup", false)); private set
     var backupUri by mutableStateOf(prefs.getString("backupUri", "") ?: ""); private set
+    var backupFolderUri by mutableStateOf(prefs.getString("backupFolderUri", "") ?: ""); private set
     var lastBackup by mutableStateOf(prefs.getLong("lastBackup", 0L)); private set
     var sortBy by mutableStateOf(prefs.getString("sortBy", "manual") ?: "manual"); private set
     var viewStyle by mutableStateOf(prefs.getString("viewStyle", "stack") ?: "stack"); private set
+    var importMerge by mutableStateOf(prefs.getBoolean("importMerge", true)); private set
+    var backupEncrypted by mutableStateOf(prefs.getBoolean("backupEncrypted", false)); private set
+    var backupPassword by mutableStateOf(prefs.getString("backupPassword", "") ?: ""); private set
+    var cardBrightness by mutableStateOf(prefs.getString("cardBrightness", "medium") ?: "medium"); private set
+    var expiryReminder by mutableStateOf(prefs.getBoolean("expiryReminder", true)); private set
 
     init { runCatching { if (file.exists()) load(JSONObject(file.readText())) } }
 
@@ -72,23 +88,109 @@ class Store(private val ctx: Context) {
     fun setTrueBlackEnabled(v: Boolean) { trueBlack = v; prefs.edit().putBoolean("trueBlack", v).apply() }
     fun setSortOrder(v: String) { sortBy = v; prefs.edit().putString("sortBy", v).apply() }
     fun setViewStylePref(v: String) { viewStyle = v; prefs.edit().putString("viewStyle", v).apply() }
-    fun setAutoBackupEnabled(v: Boolean) { autoBackup = v; prefs.edit().putBoolean("autoBackup", v).apply(); if (v && backupUri.isNotBlank()) backupNow() }
+    fun setImportMerge(v: Boolean) { importMerge = v; prefs.edit().putBoolean("importMerge", v).apply() }
+    fun setBackupEncrypted(v: Boolean) { backupEncrypted = v; prefs.edit().putBoolean("backupEncrypted", v).apply() }
+    fun setBackupPassword(v: String) { backupPassword = v; prefs.edit().putString("backupPassword", v).apply() }
+    fun setCardBrightness(v: String) { cardBrightness = v; prefs.edit().putString("cardBrightness", v).apply() }
+    fun setExpiryReminder(v: Boolean) { expiryReminder = v; prefs.edit().putBoolean("expiryReminder", v).apply() }
+    fun setAutoBackupEnabled(v: Boolean) { autoBackup = v; prefs.edit().putBoolean("autoBackup", v).apply(); if (v && hasBackupTarget()) backupNow() }
     fun setBackupUri(uri: Uri?) {
         backupUri = uri?.toString().orEmpty()
         prefs.edit().putString("backupUri", backupUri).apply()
     }
+    fun setBackupFolderUri(uri: Uri?) {
+        backupFolderUri = uri?.toString().orEmpty()
+        prefs.edit().putString("backupFolderUri", backupFolderUri).apply()
+    }
+    fun hasBackupTarget(): Boolean = backupUri.isNotBlank() || backupFolderUri.isNotBlank()
     fun lastBackupText(): String {
         if (lastBackup <= 0L) return "Never"
         return runCatching { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()).format(Date(lastBackup)) }.getOrDefault("Never")
     }
-    fun backupNow(): Boolean = backupUri.isNotBlank() && backupToUri(Uri.parse(backupUri), silent = false)
-    private fun backupToUri(uri: Uri, silent: Boolean): Boolean = runCatching {
-        ctx.contentResolver.openOutputStream(uri, "wt")?.use { it.write(toJson().toString(2).toByteArray()) }
-            ?: error("no stream")
+    fun backupNow(): Boolean {
+        val folder = backupFolderUri
+        if (folder.isNotBlank()) return backupToFolder(Uri.parse(folder), silent = false)
+        if (backupUri.isNotBlank()) return backupToUri(Uri.parse(backupUri), silent = false)
+        return false
+    }
+    fun exportBytes(): ByteArray {
+        val plain = exportZipBytes()
+        return if (backupEncrypted && backupPassword.isNotBlank()) encryptBackup(plain, backupPassword) else plain
+    }
+    private fun backupBytes(): ByteArray = exportBytes()
+
+    /** ZIP backup containing backup.json + all card images/PDF-page images. */
+    fun exportZipBytes(): ByteArray {
+        val bos = ByteArrayOutputStream()
+        ZipOutputStream(bos).use { z ->
+            z.putNextEntry(ZipEntry("backup.json"))
+            z.write(toJson().toString(2).toByteArray())
+            z.closeEntry()
+            cards.forEach { c ->
+                c.images.forEach { name ->
+                    val f = imageFile(c.id, name)
+                    if (f.exists()) {
+                        runCatching {
+                            z.putNextEntry(ZipEntry("images/${c.id}/$name"))
+                            f.inputStream().use { it.copyTo(z) }
+                            z.closeEntry()
+                        }
+                    }
+                }
+            }
+        }
+        return bos.toByteArray()
+    }
+    private fun markBackedUp() {
         lastBackup = System.currentTimeMillis()
         prefs.edit().putLong("lastBackup", lastBackup).apply()
-        true
-    }.getOrElse { if (!silent) false else false }
+    }
+    private fun backupToUri(uri: Uri, silent: Boolean): Boolean = runCatching {
+        ctx.contentResolver.openOutputStream(uri, "wt")?.use { it.write(backupBytes()) } ?: error("no stream")
+        markBackedUp(); true
+    }.getOrElse { false }
+    private fun backupToFolder(folderUri: Uri, silent: Boolean): Boolean = runCatching {
+        val ext = if (backupEncrypted && backupPassword.isNotBlank()) "sleeve.zip" else "zip"
+        val name = "sleeve-backup-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + "." + ext
+        val docUri = android.provider.DocumentsContract.createDocument(ctx.contentResolver, folderUri, "application/zip", name)
+            ?: error("no doc")
+        ctx.contentResolver.openOutputStream(docUri, "w")?.use { it.write(backupBytes()) } ?: error("no stream")
+        markBackedUp(); true
+    }.getOrElse { false }
+
+    fun findDuplicateCards(): List<String> {
+        val msgs = mutableListOf<String>()
+        val byCode = cards.filter { it.value.isNotBlank() }.groupBy { it.format + "|" + it.value.trim() }
+        byCode.values.filter { it.size > 1 }.forEach { g -> msgs += "Same code: ${g.joinToString { it.title }}" }
+        val byName = cards.groupBy { (it.title.trim().lowercase() + "|" + it.org.trim().lowercase() + "|" + it.type) }
+        byName.values.filter { it.size > 1 && it.first().title.isNotBlank() }.forEach { g ->
+            val key = g.first().title
+            val msg = "Same name/type: ${g.joinToString { it.title }}"
+            if (msgs.none { it == msg }) msgs += msg
+        }
+        return msgs
+    }
+
+    fun findDuplicateImages(): List<String> {
+        val seen = mutableMapOf<String, String>() // hash -> "card/title"
+        val msgs = mutableListOf<String>()
+        cards.forEach { c ->
+            c.images.forEach { name ->
+                val f = imageFile(c.id, name)
+                if (!f.exists()) return@forEach
+                val key = runCatching {
+                    val bytes = f.readBytes()
+                    val md = java.security.MessageDigest.getInstance("MD5")
+                    md.update(bytes)
+                    md.digest().joinToString("") { "%02x".format(it) }
+                }.getOrNull() ?: return@forEach
+                val where = "${c.title}:$name"
+                val prev = seen[key]
+                if (prev != null) msgs += "Duplicate image: $prev and $where" else seen[key] = where
+            }
+        }
+        return msgs
+    }
 
     fun sortedCards(): List<Card> = when (sortBy) {
         "newest" -> cards.sortedByDescending { it.created }
@@ -151,7 +253,150 @@ class Store(private val ctx: Context) {
         return Bitmap.createScaledBitmap(src, (w * scale).toInt().coerceAtLeast(1), (h * scale).toInt().coerceAtLeast(1), true)
     }
 
-    fun importJson(text: String): Boolean = runCatching { load(JSONObject(text), merge = true); save() }.isSuccess
+    private fun encryptBackup(plain: ByteArray, password: String): ByteArray {
+        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+        val key = pbkdf2(password, salt)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
+        val enc = cipher.doFinal(plain)
+        val obj = JSONObject()
+            .put("app", "Sleeve")
+            .put("encrypted", true)
+            .put("v", 1)
+            .put("salt", Base64.encodeToString(salt, Base64.NO_WRAP))
+            .put("iv", Base64.encodeToString(iv, Base64.NO_WRAP))
+            .put("data", Base64.encodeToString(enc, Base64.NO_WRAP))
+        return obj.toString(2).toByteArray()
+    }
+
+    private fun decryptBackup(text: String, password: String): String {
+        val o = JSONObject(text)
+        val salt = Base64.decode(o.getString("salt"), Base64.NO_WRAP)
+        val iv = Base64.decode(o.getString("iv"), Base64.NO_WRAP)
+        val data = Base64.decode(o.getString("data"), Base64.NO_WRAP)
+        val key = pbkdf2(password, salt)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+        return String(cipher.doFinal(data))
+    }
+
+    private fun pbkdf2(password: String, salt: ByteArray): SecretKeySpec {
+        val spec = PBEKeySpec(password.toCharArray(), salt, 120000, 256)
+        val bytes = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        return SecretKeySpec(bytes, "AES")
+    }
+
+    fun isEncryptedBackup(text: String): Boolean = runCatching {
+        val o = JSONObject(text.trim().removePrefix("\ufeff")); o.optBoolean("encrypted", false)
+    }.getOrDefault(false)
+
+    fun importJson(text: String, merge: Boolean = true, password: String = ""): Boolean = runCatching {
+        val clean = text.trim().removePrefix("\ufeff")
+        val plain = if (isEncryptedBackup(clean)) {
+            if (password.isBlank()) return false
+            decryptBackup(clean, password)
+        } else clean
+        load(JSONObject(plain), merge = merge)
+        save()
+    }.isSuccess
+
+
+    private fun decryptBackupToBytes(text: String, password: String): ByteArray {
+        val o = JSONObject(text)
+        val salt = Base64.decode(o.getString("salt"), Base64.NO_WRAP)
+        val iv = Base64.decode(o.getString("iv"), Base64.NO_WRAP)
+        val data = Base64.decode(o.getString("data"), Base64.NO_WRAP)
+        val key = pbkdf2(password, salt)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+        return cipher.doFinal(data)
+    }
+
+    data class BackupPreview(val kind: String, val cards: Int, val images: Int, val encrypted: Boolean, val needsPassword: Boolean)
+
+    fun previewBackupBytes(bytes: ByteArray, password: String = ""): BackupPreview? = runCatching {
+        var raw = bytes
+        val asText = runCatching { raw.decodeToString().trim().removePrefix("\ufeff") }.getOrNull()
+        val encrypted = asText != null && isEncryptedBackup(asText)
+        if (encrypted) {
+            if (password.isBlank()) return BackupPreview("Sleeve backup", 0, 0, encrypted = true, needsPassword = true)
+            raw = decryptBackupToBytes(asText!!, password)
+        }
+        val isZip = raw.size >= 2 && raw[0] == 'P'.code.toByte() && raw[1] == 'K'.code.toByte()
+        if (isZip) {
+            val entries = mutableMapOf<String, ByteArray>()
+            ZipInputStream(raw.inputStream()).use { z -> generateSequence { z.nextEntry }.forEach { e -> if (!e.isDirectory) entries[e.name] = z.readBytes() } }
+            val backupJson = entries["backup.json"] ?: entries["sleeve.json"]
+            if (backupJson != null) {
+                val o = JSONObject(backupJson.decodeToString().trim().removePrefix("\ufeff"))
+                val nCards = (o.optJSONArray("cards") ?: JSONArray()).length()
+                val nImgs = entries.keys.count { it.startsWith("images/") }
+                return BackupPreview("Sleeve backup", nCards, nImgs, encrypted, false)
+            }
+            // OSS backup / pkpass
+            val hasPass = entries.containsKey("pass.json")
+            if (hasPass) return BackupPreview("Apple Wallet pass", 1, 0, false, false)
+            // count OSS docs
+            var docs = 0
+            entries.filterKeys { it.endsWith("/data.json") || it == "data.json" }.forEach { (_, b) ->
+                val o = runCatching { JSONObject(b.decodeToString()) }.getOrNull() ?: return@forEach
+                if (o.has("pages") || o.has("name")) docs++
+            }
+            if (docs == 0) {
+                entries.filterKeys { it.endsWith(".json") && it != "folders.json" && !it.contains("metadata") }.forEach { (_, b) ->
+                    val o = runCatching { JSONObject(b.decodeToString()) }.getOrNull() ?: return@forEach
+                    if (o.has("pages") || o.has("name") || o.has("qrcode")) docs++
+                }
+            }
+            val nImgs = entries.keys.count { it.contains("/") && (it.lowercase().endsWith(".jpg") || it.lowercase().endsWith(".png") || it.lowercase().endsWith(".webp")) }
+            return BackupPreview("OSS Card Wallet backup", docs, nImgs, false, false)
+        } else {
+            val o = JSONObject(raw.decodeToString().trim().removePrefix("\ufeff"))
+            val nCards = (o.optJSONArray("cards") ?: JSONArray()).length()
+            return BackupPreview("Sleeve JSON backup", nCards, 0, encrypted, false)
+        }
+    }.getOrNull()
+
+    /** Import Sleeve backup from bytes: encrypted wrapper, ZIP (with images), or plain JSON. */
+    fun importBackupBytes(bytes: ByteArray, merge: Boolean = true, password: String = ""): ImportReport = runCatching {
+        var raw = bytes
+        val asText = runCatching { raw.decodeToString().trim().removePrefix("\ufeff") }.getOrNull()
+        if (asText != null && isEncryptedBackup(asText)) {
+            if (password.isBlank()) return ImportReport(found = -1) // signals password needed
+            raw = decryptBackupToBytes(asText, password)
+        }
+        val isZip = raw.size >= 2 && raw[0] == 'P'.code.toByte() && raw[1] == 'K'.code.toByte()
+        if (isZip) {
+            // Try Sleeve ZIP backup first (contains backup.json)
+            val entries = mutableMapOf<String, ByteArray>()
+            ZipInputStream(raw.inputStream()).use { z -> generateSequence { z.nextEntry }.forEach { e -> if (!e.isDirectory) entries[e.name] = z.readBytes() } }
+            val backupJson = entries["backup.json"] ?: entries["sleeve.json"]
+            if (backupJson != null) {
+                val before = cards.size
+                load(JSONObject(backupJson.decodeToString().trim().removePrefix("\ufeff")), merge = merge)
+                // restore images
+                entries.filterKeys { it.startsWith("images/") }.forEach { (name, b) ->
+                    val parts = name.removePrefix("images/").split("/", limit = 2)
+                    if (parts.size == 2) {
+                        val dir = File(ctx.filesDir, "cards/${parts[0]}").apply { mkdirs() }
+                        runCatching { File(dir, parts[1]).writeBytes(b) }
+                    }
+                }
+                save()
+                val added = (cards.size - before).coerceAtLeast(0)
+                return ImportReport(added = added, found = added)
+            }
+            // Not a Sleeve zip: try pkpass / OSS backup
+            val pk = importPkPass(raw)
+            if (pk != null) return ImportReport(added = 1, found = 1)
+            return importOssBackup(raw, merge = merge)
+        } else {
+            val text = raw.decodeToString().trim().removePrefix("\ufeff")
+            val ok = importJson(text, merge = merge, password = "")
+            return if (ok) ImportReport(added = 1, found = 1) else ImportReport()
+        }
+    }.getOrDefault(ImportReport())
 
     /** Reads an Apple Wallet .pkpass (zip with pass.json). Returns the new card or null. */
     fun importPkPass(bytes: ByteArray): Card? = runCatching {
@@ -173,8 +418,10 @@ class Store(private val ctx: Context) {
         upsert(card); card
     }.getOrNull()
 
+    data class ImportReport(val added: Int = 0, val updated: Int = 0, val skipped: Int = 0, val found: Int = 0)
+
     /** Imports cards from an OSS DocumentScanner / OSS Card Wallet backup zip. */
-    fun importOssBackup(bytes: ByteArray): Int = runCatching {
+    fun importOssBackup(bytes: ByteArray, merge: Boolean = importMerge): ImportReport = runCatching {
         val entries = mutableMapOf<String, ByteArray>()
         ZipInputStream(bytes.inputStream()).use { z ->
             generateSequence { z.nextEntry }.forEach { e -> if (!e.isDirectory) entries[e.name] = z.readBytes() }
@@ -196,10 +443,9 @@ class Store(private val ctx: Context) {
             return n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".png") || n.endsWith(".webp")
         }
         fun importImagesFor(docId: String, cardId: String): List<String> {
-            // images live under data/<docId>/... or near the json
             val prefix = "data/$docId/"
             val candidates = entries.filterKeys { (it.startsWith(prefix) || it.contains("/$docId/")) && isImage(it) }
-                .toSortedMap() // stable order
+                .toSortedMap()
             val dir = File(ctx.filesDir, "cards/$cardId").apply { mkdirs() }
             val out = mutableListOf<String>()
             candidates.values.forEachIndexed { idx, imgBytes ->
@@ -214,32 +460,33 @@ class Store(private val ctx: Context) {
             return out
         }
 
-        var added = 0
+        var added = 0; var updated = 0; var skipped = 0; var found = 0
         val handledIds = mutableSetOf<String>()
-        entries.filterKeys { it.endsWith("/data.json") || it == "data.json" }.forEach { (path, b) ->
-            val o = runCatching { JSONObject(b.decodeToString()) }.getOrNull() ?: return@forEach
-            val base = cardFromOssDoc(o, folderNames) ?: return@forEach
-            if (cards.any { it.id == base.id } || !handledIds.add(base.id)) return@forEach
-            val docId = o.optString("id").ifBlank { path.removeSuffix("/data.json").substringAfterLast('/') }
+        fun handle(path: String, o: JSONObject) {
+            val base = cardFromOssDoc(o, folderNames) ?: return
+            found++
+            if (!handledIds.add(base.id)) { skipped++; return }
+            val exists = cards.any { it.id == base.id }
+            if (exists && merge) { skipped++; return }
+            val docId = o.optString("id").ifBlank { path.removeSuffix("/data.json").substringAfterLast('/').substringBeforeLast('/') .ifBlank { path.substringBeforeLast('/').substringAfterLast('/') } }
             val imgs = importImagesFor(docId, base.id)
             val card = if (imgs.isNotEmpty()) base.copy(images = (base.images + imgs).distinct()) else base
-            upsert(card); added++
+            upsert(card)
+            if (exists) updated++ else added++
         }
-        // Fallback: scan all jsons that look like documents.
-        if (added == 0) {
+        entries.filterKeys { it.endsWith("/data.json") || it == "data.json" }.forEach { (path, b) ->
+            val o = runCatching { JSONObject(b.decodeToString()) }.getOrNull() ?: return@forEach
+            handle(path, o)
+        }
+        if (found == 0) {
             entries.filterKeys { it.endsWith(".json") && it != "folders.json" && !it.contains("metadata") }.forEach { (path, b) ->
                 val o = runCatching { JSONObject(b.decodeToString()) }.getOrNull() ?: return@forEach
-                if (!o.has("pages") && !o.has("name")) return@forEach
-                val base = cardFromOssDoc(o, folderNames) ?: return@forEach
-                if (cards.any { it.id == base.id } || !handledIds.add(base.id)) return@forEach
-                val docId = o.optString("id").ifBlank { path.substringBeforeLast('/').substringAfterLast('/') }
-                val imgs = importImagesFor(docId, base.id)
-                val card = if (imgs.isNotEmpty()) base.copy(images = (base.images + imgs).distinct()) else base
-                upsert(card); added++
+                if (!o.has("pages") && !o.has("name") && !o.has("qrcode")) return@forEach
+                handle(path, o)
             }
         }
-        added
-    }.getOrDefault(0)
+        ImportReport(added = added, updated = updated, skipped = skipped, found = found)
+    }.getOrDefault(ImportReport())
 
     private fun cardFromOssDoc(o: JSONObject, folderNames: Map<String, String>): Card? {
         val name = o.optString("name").ifBlank { o.optString("title") }

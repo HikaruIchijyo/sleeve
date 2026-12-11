@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -153,11 +155,12 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
     var confirm by remember { mutableStateOf(false) }
     var viewPhoto by remember { mutableStateOf<String?>(null) }
     var photoVer by remember { mutableIntStateOf(0) }
-    // Max brightness + keep-awake while a code is on screen.
-    DisposableEffect(Unit) {
+    // Optional brightness boost + keep-awake while a card is on screen.
+    DisposableEffect(store.cardBrightness) {
         val win = (ctx as Activity).window
         val old = win.attributes.screenBrightness
-        win.attributes = win.attributes.also { it.screenBrightness = 1f }
+        val target = when (store.cardBrightness) { "off" -> null; "low" -> 0.75f; "high" -> 1f; else -> 0.85f }
+        if (target != null) win.attributes = win.attributes.also { it.screenBrightness = target }
         view.keepScreenOn = true
         onDispose { win.attributes = win.attributes.also { it.screenBrightness = old }; view.keepScreenOn = false }
     }
@@ -218,16 +221,31 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
             if (card.notes.isNotBlank()) Text(card.notes, style = T.bodyMedium)
         }
         Spacer(Modifier.height(18.dp))
+        var showShare by remember { mutableStateOf(false) }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("Edit", onClick = onEdit)
             if (card.hasCode) Pill("Copy number", false) {
                 (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("code", card.value))
             }
+            Pill("Share", false) { showShare = true }
             Pill("Duplicate", false) { store.duplicate(card); onBack() }
             Pill("Move up", false) { store.move(card.id, -1) }
             Pill("Move down", false) { store.move(card.id, 1) }
             Pill("Delete", false) { confirm = true }
         }
+        if (showShare) AlertDialog(
+            onDismissRequest = { showShare = false }, containerColor = Color(0xFF1B1E24),
+            title = { Text("Share card", style = T.titleLarge) },
+            text = { Text("Share this card as text, image, or PDF.", style = T.bodyMedium) },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton({ showShare = false; shareCardText(ctx, card) }) { Text("Text", color = Stream.Lime) }
+                    TextButton({ showShare = false; shareCardImage(ctx, store, card) }) { Text("Image", color = Stream.Lime) }
+                    TextButton({ showShare = false; shareCardPdf(ctx, store, card) }) { Text("PDF", color = Stream.Lime) }
+                }
+            },
+            dismissButton = { TextButton({ showShare = false }) { Text("Cancel", color = Stream.Muted) } }
+        )
     }
     val photoName = viewPhoto
     if (photoName != null) {
@@ -347,8 +365,31 @@ fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
         }
         GlassField("Expiry (optional)", c.expiry, { c = c.copy(expiry = it) })
         Text("Photos / documents", style = T.bodySmall)
-        Text("For ID cards, passports, or cards without a QR/barcode, attach photos or a PDF.", style = T.bodySmall)
+        Text("For ID cards, passports, or cards without a QR/barcode, attach photos or a PDF. Camera photos are auto-cropped (best effort).", style = T.bodySmall)
+        val cameraUri = remember { mutableStateOf<Uri?>(null) }
+        val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+            val uri = cameraUri.value
+            if (ok && uri != null) {
+                val bmp = runCatching { ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } }.getOrNull()
+                if (bmp != null) {
+                    val cropped = runCatching { autoCropBitmap(bmp) }.getOrDefault(bmp)
+                    val dir = java.io.File(ctx.filesDir, "cards/${c.id}").apply { mkdirs() }
+                    val name = "cam_${System.currentTimeMillis()}.jpg"
+                    val saved = runCatching { java.io.FileOutputStream(java.io.File(dir, name)).use { cropped.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }; true }.getOrDefault(false)
+                    if (cropped !== bmp) runCatching { cropped.recycle() }
+                    runCatching { bmp.recycle() }
+                    if (saved) c = c.copy(images = c.images + name) else imgMsg = "Couldn't save that photo"
+                } else imgMsg = "Couldn't read that photo"
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Camera", false) {
+                val dir = java.io.File(ctx.cacheDir, "camera").apply { mkdirs() }
+                val f = java.io.File(dir, "capture_${System.currentTimeMillis()}.jpg")
+                val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
+                cameraUri.value = uri
+                takePhoto.launch(uri)
+            }
             Pill("Add photos", false) { addPhotos.launch(arrayOf("image/*")) }
             Pill("Import PDF", false) { addPdf.launch(arrayOf("application/pdf")) }
         }
@@ -400,99 +441,379 @@ private fun SettingRow(title: String, subtitle: String, trailing: @Composable ()
 }
 
 @Composable
-fun SettingsScreen(store: Store, onImported: (Card?) -> Unit) {
-    val ctx = LocalContext.current
-    var msg by remember { mutableStateOf("") }
-    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) msg = runCatching { ctx.contentResolver.openOutputStream(uri)!!.use { it.write(store.toJson().toString(2).toByteArray()) }; "Backup saved" }.getOrDefault("Couldn't save the backup")
+private fun SettingsCategoryRow(title: String, subtitle: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().glass().clickable(onClick = onClick).padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) { Text(title, style = T.titleMedium); Text(subtitle, style = T.bodySmall) }
+        Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = Stream.Text3)
     }
-    val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            val bytes = runCatching { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }.getOrNull()
-            msg = when {
-                bytes == null -> "Couldn't read that file"
-                bytes.size >= 2 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte() -> {
-                    val pk = store.importPkPass(bytes)
-                    if (pk != null) { onImported(pk); "Pass imported" }
-                    else {
-                        val n = store.importOssBackup(bytes)
-                        if (n > 0) "Imported $n card(s) from OSS Card Wallet backup" else "That isn't a supported pass or backup"
-                    }
-                }
-                store.importJson(bytes.decodeToString()) -> "Backup restored"
-                else -> "That isn't a Sleeve backup"
-            }
-        }
-    }
-    val pickAutoBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) {
-            runCatching {
-                ctx.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            }
-            store.setBackupUri(uri)
-            store.setAutoBackupEnabled(true)
-            msg = if (store.backupNow()) "Auto backup enabled" else "Auto backup enabled, but first backup failed"
-        }
-    }
+}
 
+@Composable
+fun SettingsHomeScreen(onOpen: (String) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).systemBarsPadding().padding(horizontal = 22.dp).padding(bottom = 130.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Spacer(Modifier.height(16.dp))
         Text("Settings", style = T.displaySmall)
         Text("Everything stays on this device. No account, no network.", style = T.bodySmall)
+        Spacer(Modifier.height(4.dp))
+        SettingsCategoryRow("Appearance", "Theme, view style, and card order") { onOpen("appearance") }
+        SettingsCategoryRow("Security", "Privacy and screen protection") { onOpen("security") }
+        SettingsCategoryRow("Backup", "Manual/auto backup, folder, encryption, import") { onOpen("backup") }
+        SettingsCategoryRow("About", "Version, credits, and project info") { onOpen("about") }
+    }
+}
 
-        Section("Appearance") {
-            SettingRow("True black", "Use a pure black background for AMOLED screens.") {
-                Switch(store.trueBlack, { store.setTrueBlackEnabled(it) }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
-            }
-            Text("View style", style = T.titleMedium)
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("stack" to "Stack", "cards" to "Cards", "grid" to "Grid", "list" to "List").forEach { (k, label) ->
-                    Chip(label, store.viewStyle == k) { store.setViewStylePref(k) }
-                }
-            }
-            Text("Card order", style = T.titleMedium)
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("manual" to "Manual", "newest" to "Newest", "name" to "Name", "favourites" to "Favourites").forEach { (k, label) ->
-                    Chip(label, store.sortBy == k) { store.setSortOrder(k) }
-                }
-            }
-        }
+@Composable
+private fun SettingsTopBar(title: String, onBack: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        IconBtn(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack)
+        Text(title, style = T.titleLarge, modifier = Modifier.padding(start = 8.dp))
+    }
+}
 
-        Section("Security") {
-            SettingRow("Hide app previews", "Block screenshots and hide the recents thumbnail.") {
-                Switch(store.hidePreviews, { store.setHidePreviewsEnabled(it) }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
-            }
-        }
+@Composable
+fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> Unit, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    var msg by remember { mutableStateOf("") }
+    var pendingImportBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var pendingPreview by remember { mutableStateOf<Store.BackupPreview?>(null) }
+    var passwordInput by remember { mutableStateOf(store.backupPassword) }
+    var showPasswordDialog by remember { mutableStateOf(false) }
+    var passwordDialogMode by remember { mutableStateOf("import") } // import | set
+    var showExportPreview by remember { mutableStateOf(false) }
+    var pendingExportUri by remember { mutableStateOf<Uri?>(null) }
 
-        Section("Backup") {
-            SettingRow("Auto backup", "Automatically write a JSON backup after changes.") {
-                Switch(store.autoBackup, { on ->
-                    if (on && store.backupUri.isBlank()) pickAutoBackup.launch("sleeve-backup.json") else store.setAutoBackupEnabled(on)
-                }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Backup file", style = T.titleMedium)
-                Text(if (store.backupUri.isBlank()) "No backup file selected." else store.backupUri.substringAfterLast('/').substringAfterLast("%2F").ifBlank { "Backup file selected" }, style = T.bodySmall)
-                Text("Last backup: ${store.lastBackupText()}", style = T.bodySmall)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill("Choose file", false) { pickAutoBackup.launch("sleeve-backup.json") }
-                Pill("Back up now", false) { msg = if (store.backupNow()) "Backup saved" else "Choose a backup file first" }
-            }
-            Text("Manual backup", style = T.titleMedium)
-            Text("Export to JSON, restore it later, or import an Apple Wallet .pkpass / OSS Card Wallet backup.", style = T.bodySmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill("Export") { export.launch("sleeve-backup.json") }
-                Pill("Import", false) { import.launch(arrayOf("*/*")) }
-            }
-            if (msg.isNotEmpty()) Text(msg, color = Stream.Lime, style = T.bodyMedium)
-        }
-
-        Section("About") {
-            Text("Sleeve", style = T.titleLarge)
-            Text("Version 0.1.6", style = T.bodyMedium)
-            Text("A modern card wallet for passes, loyalty cards, tickets and IDs. Your data stays on this device.", style = T.bodySmall)
-            Text("Derived from OSS-DocumentScanner Card Wallet (MIT) by Martin Guillon / Akylas. Sleeve rework by HikaruIchijyo.", style = T.bodySmall)
+    fun doImport(bytes: ByteArray, password: String = "") {
+        val rep = store.importBackupBytes(bytes, merge = store.importMerge, password = password)
+        msg = when {
+            rep.found == -1 -> "Password required for encrypted backup."
+            rep.added > 0 && rep.updated > 0 -> "Imported ${rep.added}, updated ${rep.updated} card(s)."
+            rep.added > 0 -> "Imported ${rep.added} card(s)." + if (rep.skipped > 0) " Skipped ${rep.skipped} duplicate(s)." else ""
+            rep.updated > 0 -> "Updated ${rep.updated} card(s)."
+            rep.skipped > 0 -> "Nothing new: ${rep.skipped} card(s) already imported. Turn off merge to replace duplicates."
+            rep.found > 0 -> "Import finished."
+            else -> "That file isn't a supported Sleeve/OSS backup or .pkpass."
         }
     }
+
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            pendingExportUri = uri
+            showExportPreview = true
+        }
+    }
+    val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val bytes = runCatching { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }.getOrNull()
+            if (bytes == null) { msg = "Couldn't read that file"; return@rememberLauncherForActivityResult }
+            val preview = store.previewBackupBytes(bytes)
+            if (preview == null) { msg = "That file isn't a supported backup."; return@rememberLauncherForActivityResult }
+            pendingImportBytes = bytes
+            pendingPreview = preview
+            if (preview.needsPassword) {
+                passwordInput = store.backupPassword
+                passwordDialogMode = "import"
+                showPasswordDialog = true
+            }
+        }
+    }
+    val pickAutoBackupFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            runCatching { ctx.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+            store.setBackupFolderUri(null)
+            store.setBackupUri(uri)
+            store.setAutoBackupEnabled(true)
+            msg = if (store.backupNow()) "Auto backup enabled (file)" else "Auto backup enabled, but first backup failed"
+        }
+    }
+    val pickAutoBackupFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            runCatching { ctx.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+            store.setBackupUri(null)
+            store.setBackupFolderUri(uri)
+            store.setAutoBackupEnabled(true)
+            msg = if (store.backupNow()) "Auto backup enabled (folder)" else "Auto backup enabled, but first backup failed"
+        }
+    }
+
+    if (showPasswordDialog) {
+        AlertDialog(
+            onDismissRequest = { showPasswordDialog = false; if (passwordDialogMode == "import") { pendingImportBytes = null; pendingPreview = null } },
+            confirmButton = { TextButton(onClick = {
+                if (passwordDialogMode == "import") {
+                    val bytes = pendingImportBytes
+                    if (bytes != null) {
+                        val preview = store.previewBackupBytes(bytes, passwordInput)
+                        if (preview?.needsPassword == true) {
+                            msg = "Wrong password or invalid encrypted backup."
+                            pendingImportBytes = null; pendingPreview = null; showPasswordDialog = false
+                        } else {
+                            pendingPreview = preview
+                            showPasswordDialog = false
+                        }
+                    } else showPasswordDialog = false
+                } else {
+                    store.setBackupPassword(passwordInput)
+                    showPasswordDialog = false
+                    msg = "Backup password saved"
+                }
+            }) { Text("OK", color = Stream.Lime) } },
+            dismissButton = { TextButton(onClick = { showPasswordDialog = false; if (passwordDialogMode == "import") { pendingImportBytes = null; pendingPreview = null } }) { Text("Cancel", color = Stream.Muted) } },
+            title = { Text(if (passwordDialogMode == "import") "Encrypted backup" else "Backup password") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (passwordDialogMode == "import") "Enter the password for this backup." else "This password is used to encrypt and decrypt Sleeve backups.", style = T.bodySmall)
+                    OutlinedTextField(passwordInput, { passwordInput = it }, label = { Text("Password") }, singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                }
+            }
+        )
+    }
+
+    val preview = pendingPreview
+    val importBytes = pendingImportBytes
+    if (preview != null && importBytes != null && !preview.needsPassword && !showPasswordDialog) {
+        AlertDialog(
+            onDismissRequest = { pendingImportBytes = null; pendingPreview = null },
+            confirmButton = { TextButton(onClick = {
+                doImport(importBytes, passwordInput)
+                pendingImportBytes = null; pendingPreview = null
+            }) { Text("Import", color = Stream.Lime) } },
+            dismissButton = { TextButton(onClick = { pendingImportBytes = null; pendingPreview = null }) { Text("Cancel", color = Stream.Muted) } },
+            title = { Text("Import preview", style = T.titleLarge) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Type: ${preview.kind}", style = T.bodyMedium)
+                    Text("Cards found: ${preview.cards}", style = T.bodyMedium)
+                    Text("Images/files: ${preview.images}", style = T.bodyMedium)
+                    Text("Encrypted: ${if (preview.encrypted) "Yes" else "No"}", style = T.bodyMedium)
+                    Text(if (store.importMerge) "Mode: Merge (keep existing, add new)" else "Mode: Replace duplicates by ID", style = T.bodySmall)
+                }
+            }
+        )
+    }
+
+    if (showExportPreview) {
+        val imgCount = store.cards.sumOf { it.images.size }
+        AlertDialog(
+            onDismissRequest = { showExportPreview = false; pendingExportUri = null },
+            confirmButton = { TextButton(onClick = {
+                val uri = pendingExportUri
+                showExportPreview = false; pendingExportUri = null
+                if (uri != null) msg = runCatching {
+                    ctx.contentResolver.openOutputStream(uri)!!.use { it.write(store.exportBytes()) }
+                    "Backup exported"
+                }.getOrElse { "Couldn't save the backup" }
+            }) { Text("Export", color = Stream.Lime) } },
+            dismissButton = { TextButton(onClick = { showExportPreview = false; pendingExportUri = null }) { Text("Cancel", color = Stream.Muted) } },
+            title = { Text("Export preview", style = T.titleLarge) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Cards: ${store.cards.size}", style = T.bodyMedium)
+                    Text("Images/files: $imgCount", style = T.bodyMedium)
+                    Text("Encrypted: ${if (store.backupEncrypted && store.backupPassword.isNotBlank()) "Yes" else "No"}", style = T.bodyMedium)
+                    Text("Format: ZIP backup (includes images)", style = T.bodySmall)
+                }
+            }
+        )
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).systemBarsPadding().padding(horizontal = 22.dp).padding(bottom = 130.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Spacer(Modifier.height(8.dp))
+        SettingsTopBar(when (cat) { "appearance" -> "Appearance"; "security" -> "Security"; "backup" -> "Backup"; else -> "About" }, onBack)
+        Text(when (cat) {
+            "appearance" -> "Make Sleeve look the way you want."
+            "security" -> "Control what Sleeve shows outside the app."
+            "backup" -> "Keep your cards safe with manual or automatic backups."
+            else -> "Sleeve, offline and private."
+        }, style = T.bodySmall)
+
+        when (cat) {
+            "appearance" -> {
+                Section("Display") {
+                    SettingRow("True black", "Use a pure black background for AMOLED screens.") {
+                        Switch(store.trueBlack, { store.setTrueBlackEnabled(it) }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
+                    }
+                }
+                Section("Cards") {
+                    Text("View style", style = T.titleMedium)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("stack" to "Stack", "cards" to "Cards", "grid" to "Grid", "list" to "List").forEach { (k, label) ->
+                            Chip(label, store.viewStyle == k) { store.setViewStylePref(k) }
+                        }
+                    }
+                    Text("Card order", style = T.titleMedium)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("manual" to "Manual", "newest" to "Newest", "name" to "Name", "favourites" to "Favourites").forEach { (k, label) ->
+                            Chip(label, store.sortBy == k) { store.setSortOrder(k) }
+                        }
+                    }
+                    Text("Brightness when opening a card", style = T.titleMedium)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("off" to "Off", "low" to "Low", "medium" to "Medium", "high" to "High").forEach { (k, label) ->
+                            Chip(label, store.cardBrightness == k) { store.setCardBrightness(k) }
+                        }
+                    }
+                    Text("Turn off or lower brightness for night use.", style = T.bodySmall)
+                }
+                Section("Reminders") {
+                    SettingRow("Expiry reminders", "Get a local reminder when a card is expiring soon.") {
+                        Switch(store.expiryReminder, { store.setExpiryReminder(it) }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
+                    }
+                    Text("Sleeve checks expiry dates on-device and shows a local notification.", style = T.bodySmall)
+                }
+            }
+            "security" -> {
+                Section("Privacy") {
+                    SettingRow("Hide app previews", "Block screenshots and hide the recents thumbnail.") {
+                        Switch(store.hidePreviews, { store.setHidePreviewsEnabled(it) }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
+                    }
+                }
+                Section("Notes") {
+                    Text("Sleeve stores cards only on this device. There are no accounts, no cloud sync, and no network access.", style = T.bodySmall)
+                }
+            }
+            "backup" -> {
+                Section("Automatic backup") {
+                    SettingRow("Auto backup", "Save a backup after changes to your selected file or folder.") {
+                        Switch(store.autoBackup, { on ->
+                            if (on && !store.hasBackupTarget()) { pickAutoBackupFolder.launch(null) } else store.setAutoBackupEnabled(on)
+                        }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
+                    }
+                    Text("Backup location", style = T.titleMedium)
+                    val loc = when {
+                        store.backupFolderUri.isNotBlank() -> "Folder: " + store.backupFolderUri.substringAfterLast('/').substringAfterLast("%2F").substringAfterLast("%3A").ifBlank { "Selected folder" }
+                        store.backupUri.isNotBlank() -> "File: " + store.backupUri.substringAfterLast('/').substringAfterLast("%2F").ifBlank { "Selected file" }
+                        else -> "No backup location selected."
+                    }
+                    Text(loc, style = T.bodySmall)
+                    Text("Last backup: ${store.lastBackupText()}", style = T.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Pill("Choose folder", false) { pickAutoBackupFolder.launch(null) }; Pill("Choose file", false) { pickAutoBackupFile.launch("sleeve-backup.zip") } }
+                    Pill("Back up now", false) { msg = if (store.backupNow()) "Backup saved" else "Choose a backup folder or file first" }
+                }
+                Section("Manual backup") {
+                    Text("Export or import a Sleeve backup ZIP (includes card images). You can also import old JSON backups, .pkpass files, and OSS Card Wallet backup ZIPs.", style = T.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Pill("Export") { export.launch(if (store.backupEncrypted) "sleeve-backup-encrypted.zip" else "sleeve-backup.zip") }
+                        Pill("Import", false) { import.launch(arrayOf("*/*")) }
+                    }
+                }
+                Section("Import options") {
+                    SettingRow("Merge imports", "Keep existing cards and add new ones. Turn off to replace cards with the same ID.") {
+                        Switch(store.importMerge, { store.setImportMerge(it) }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
+                    }
+                }
+                Section("Maintenance") {
+                    Text("Find duplicate cards or duplicate images stored in Sleeve.", style = T.bodySmall)
+                    Pill("Find duplicates", false) {
+                        val cardsDup = store.findDuplicateCards()
+                        val imgsDup = store.findDuplicateImages()
+                        msg = when {
+                            cardsDup.isEmpty() && imgsDup.isEmpty() -> "No duplicates found."
+                            else -> (cardsDup + imgsDup).take(8).joinToString("\n") + if (cardsDup.size + imgsDup.size > 8) "\n…" else ""
+                        }
+                    }
+                }
+                Section("Encryption") {
+                    SettingRow("Encrypt backups", "Protect exported/auto backups with a password (AES-256-GCM).") {
+                        Switch(store.backupEncrypted, { store.setBackupEncrypted(it); if (it && store.backupPassword.isBlank()) { passwordDialogMode = "set"; showPasswordDialog = true } }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
+                    }
+                    Text(if (store.backupPassword.isBlank()) "No backup password set." else "Backup password is set.", style = T.bodySmall)
+                    Pill("Set password", false) { passwordDialogMode = "set"; passwordInput = store.backupPassword; showPasswordDialog = true }
+                    Text("Encrypted backups can be restored only with the password. Keep it safe.", style = T.bodySmall)
+                }
+                if (msg.isNotEmpty()) Text(msg, color = Stream.Lime, style = T.bodyMedium)
+            }
+            else -> {
+                Section("Sleeve") {
+                    Text("Sleeve", style = T.titleLarge)
+                    Text("Version 0.1.7", style = T.bodyMedium)
+                    Text("A modern card wallet for passes, loyalty cards, tickets and IDs. Your data stays on this device.", style = T.bodySmall)
+                }
+                Section("Credits") {
+                    Text("Derived from OSS-DocumentScanner Card Wallet (MIT) by Martin Guillon / Akylas.", style = T.bodySmall)
+                    Text("Sleeve rework by HikaruIchijyo.", style = T.bodySmall)
+                }
+            }
+        }
+    }
+}
+
+private fun shareCardText(ctx: Context, card: Card) {
+    val text = buildString {
+        appendLine(card.title)
+        if (card.org.isNotBlank()) appendLine(card.org)
+        appendLine("Type: ${card.type}")
+        if (card.value.isNotBlank()) appendLine("Code (${card.formatLabel}): ${card.value}")
+        if (card.expiry.isNotBlank()) appendLine("Expiry: ${card.expiry}")
+        if (card.notes.isNotBlank()) { appendLine(); appendLine(card.notes) }
+    }.trim()
+    val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text).putExtra(Intent.EXTRA_SUBJECT, card.title)
+    ctx.startActivity(Intent.createChooser(i, "Share card"))
+}
+
+private fun shareCardImage(ctx: Context, store: Store, card: Card) {
+    val dir = java.io.File(ctx.cacheDir, "share").apply { mkdirs() }
+    val out = java.io.File(dir, "card_${card.id.take(8)}.png")
+    val bmp = when {
+        card.images.isNotEmpty() -> {
+            val f = store.imageFile(card.id, card.images.first())
+            BitmapFactory.decodeFile(f.path)
+        }
+        card.hasCode -> Barcode.render(card.format, card.value, 1200)
+        else -> null
+    }
+    if (bmp == null) {
+        shareCardText(ctx, card); return
+    }
+    java.io.FileOutputStream(out).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+    val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", out)
+    val i = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    ctx.startActivity(Intent.createChooser(i, "Share card image"))
+}
+
+private fun shareCardPdf(ctx: Context, store: Store, card: Card) {
+    val dir = java.io.File(ctx.cacheDir, "share").apply { mkdirs() }
+    val out = java.io.File(dir, "card_${card.id.take(8)}.pdf")
+    val doc = android.graphics.pdf.PdfDocument()
+    val pageInfo = android.graphics.pdf.PdfDocument.PageInfo.Builder(595, 842, 1).create()
+    val page = doc.startPage(pageInfo)
+    val canvas = page.canvas
+    val paint = android.graphics.Paint().apply { color = android.graphics.Color.BLACK; textSize = 18f; isAntiAlias = true }
+    var y = 50f
+    fun line(s: String, size: Float = 16f, bold: Boolean = false) {
+        paint.textSize = size
+        paint.typeface = if (bold) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+        canvas.drawText(s, 40f, y, paint)
+        y += size + 10f
+    }
+    line(card.title.ifBlank { "Card" }, 24f, true)
+    if (card.org.isNotBlank()) line(card.org, 14f, false)
+    line("Type: ${card.type}", 14f, false)
+    if (card.value.isNotBlank()) line("Code (${card.formatLabel}): ${card.value}", 14f, false)
+    if (card.expiry.isNotBlank()) line("Expiry: ${card.expiry}", 14f, false)
+    if (card.notes.isNotBlank()) line("Notes: ${card.notes}", 13f, false)
+    y += 10f
+    val codeBmp = if (card.hasCode) Barcode.render(card.format, card.value, 900) else null
+    if (codeBmp != null) {
+        val maxW = 515f; val ratio = maxW / codeBmp.width.toFloat()
+        val h = (codeBmp.height * ratio).coerceAtMost(260f)
+        val w = (h / codeBmp.height.toFloat()) * codeBmp.width.toFloat()
+        canvas.drawBitmap(codeBmp, null, android.graphics.RectF(40f, y, 40f + w, y + h), null)
+        y += h + 16f
+    }
+    card.images.take(2).forEach { name ->
+        val f = store.imageFile(card.id, name)
+        val bmp = runCatching { BitmapFactory.decodeFile(f.path) }.getOrNull() ?: return@forEach
+        val maxW = 515f; val maxH = 260f
+        val scale = minOf(maxW / bmp.width.toFloat(), maxH / bmp.height.toFloat(), 1f)
+        val w = bmp.width * scale; val h = bmp.height * scale
+        if (y + h > 800f) return@forEach
+        canvas.drawBitmap(bmp, null, android.graphics.RectF(40f, y, 40f + w, y + h), null)
+        y += h + 12f
+    }
+    doc.finishPage(page)
+    java.io.FileOutputStream(out).use { doc.writeTo(it) }
+    doc.close()
+    val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", out)
+    val i = Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    ctx.startActivity(Intent.createChooser(i, "Share card PDF"))
 }

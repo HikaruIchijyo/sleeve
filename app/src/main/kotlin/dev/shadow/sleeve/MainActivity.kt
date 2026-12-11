@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 private sealed interface Screen {
     data object Wallet : Screen
     data object Settings : Screen
+    data class SettingsCat(val cat: String) : Screen
     data class Detail(val id: String) : Screen
     data class Editor(val id: String?) : Screen
 }
@@ -29,17 +30,27 @@ class MainActivity : ComponentActivity() {
         setContent {
             SleeveTheme(trueBlack = store.trueBlack) {
                 var screen by remember { mutableStateOf<Screen>(Screen.Wallet) }
+                val notifPerm = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
+                LaunchedEffect(Unit) {
+                    if (android.os.Build.VERSION.SDK_INT >= 33) notifPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    ExpiryReminder.check(applicationContext, store.cards)
+                }
                 LaunchedEffect(store.hidePreviews) {
                     if (store.hidePreviews) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                     else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 }
                 BackHandler(screen != Screen.Wallet) {
-                    screen = when (val s = screen) { is Screen.Editor -> if (s.id != null) Screen.Detail(s.id) else Screen.Wallet; else -> Screen.Wallet }
+                    screen = when (val s = screen) {
+                        is Screen.Editor -> if (s.id != null) Screen.Detail(s.id) else Screen.Wallet
+                        is Screen.SettingsCat -> Screen.Settings
+                        else -> Screen.Wallet
+                    }
                 }
                 Ground(trueBlack = store.trueBlack) {
                     when (val s = screen) {
                         Screen.Wallet -> WalletScreen(store) { screen = Screen.Detail(it.id) }
-                        Screen.Settings -> SettingsScreen(store) { screen = Screen.Wallet }
+                        Screen.Settings -> SettingsHomeScreen { screen = Screen.SettingsCat(it) }
+                        is Screen.SettingsCat -> SettingsCategoryScreen(s.cat, store, onImported = { id -> if (id != null) screen = Screen.Detail(id) }, onBack = { screen = Screen.Settings })
                         is Screen.Detail -> store.cards.firstOrNull { it.id == s.id }
                             ?.let { c -> DetailScreen(c, store, { screen = Screen.Wallet }) { screen = Screen.Editor(c.id) } }
                             ?: LaunchedEffect(s) { screen = Screen.Wallet }
