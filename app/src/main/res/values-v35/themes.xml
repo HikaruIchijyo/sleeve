@@ -1,0 +1,7 @@
+<resources>
+    <!-- Opt out of the Android 15+ edge-to-edge enforcement so the status bar
+         stays a normal, opaque system bar (do not mess with the status bar). -->
+    <style name="Theme.Sleeve" parent="android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
+    </style>
+</resources>

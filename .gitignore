@@ -1,0 +1,24 @@
+# Build outputs
+build/
+.gradle/
+local.properties
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Native / Android
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Signing (never commit keys)
+*.keystore
+*.jks
+keystore.properties
+*.pem

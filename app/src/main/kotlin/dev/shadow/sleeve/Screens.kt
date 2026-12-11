@@ -1,0 +1,236 @@
+package dev.shadow.sleeve
+
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.clickable
+
+private val T: Typography @Composable get() = MaterialTheme.typography
+
+@Composable
+fun GlassField(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, keyboard: KeyboardType = KeyboardType.Text, singleLine: Boolean = true) {
+    Column(modifier.fillMaxWidth()) {
+        Text(label, style = T.bodySmall, modifier = Modifier.padding(start = 6.dp, bottom = 6.dp))
+        BasicTextField(
+            value, onChange, singleLine = singleLine, textStyle = T.bodyLarge, cursorBrush = SolidColor(Stream.Lime),
+            keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+            modifier = Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).padding(horizontal = 16.dp, vertical = 14.dp),
+        )
+    }
+}
+
+@Composable
+fun WalletScreen(store: Store, onOpen: (Card) -> Unit) {
+    var q by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf("all") }
+    var newFolder by remember { mutableStateOf(false) }
+    val list = store.cards.filter {
+        (filter == "all" || (filter == "fav" && it.favourite) || it.folderId == filter) && (q.isBlank() || it.matches(q))
+    }
+    Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 22.dp)) {
+        Spacer(Modifier.height(16.dp))
+        Text("Sleeve", style = T.bodySmall)
+        Text("Your passes", style = T.displaySmall)
+        Spacer(Modifier.height(16.dp))
+        BasicTextField(
+            q, { q = it }, singleLine = true, textStyle = T.bodyLarge, cursorBrush = SolidColor(Stream.Lime),
+            modifier = Modifier.fillMaxWidth().glass(CircleShape).padding(horizontal = 20.dp, vertical = 14.dp),
+            decorationBox = { inner -> Box { if (q.isEmpty()) Text("Search passes, places, codes", style = T.bodySmall); inner() } },
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Chip("All", filter == "all") { filter = "all" }
+            Chip("Favourites", filter == "fav") { filter = "fav" }
+            store.folders.forEach { f -> Chip(f.name, filter == f.id) { filter = f.id } }
+            Chip("+ Folder", false) { newFolder = true }
+        }
+        Spacer(Modifier.height(16.dp))
+        if (list.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(bottom = 120.dp), Alignment.Center) {
+                Text(if (store.cards.isEmpty()) "No passes yet. Tap + to add your first card." else "Nothing matches. Try another search.", style = T.bodySmall)
+            }
+        } else LazyColumn(contentPadding = PaddingValues(bottom = 130.dp)) {
+            itemsIndexed(list, key = { _, c -> c.id }) { _, c ->
+                PassCard(c, Modifier.fillMaxWidth()) { onOpen(c) }
+            }
+        }
+    }
+    if (newFolder) {
+        var name by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { newFolder = false }, containerColor = Color(0xFF1B1E24),
+            title = { Text("New folder", style = T.titleLarge) },
+            text = { GlassField("Name", name, { name = it }) },
+            confirmButton = { TextButton({ store.addFolder(name); newFolder = false }) { Text("Create", color = Stream.Lime) } },
+            dismissButton = { TextButton({ newFolder = false }) { Text("Cancel", color = Stream.Muted) } },
+        )
+    }
+}
+
+@Composable
+fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Unit) {
+    val ctx = LocalContext.current; val view = LocalView.current
+    var big by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
+    // Max brightness + keep-awake while a code is on screen.
+    DisposableEffect(Unit) {
+        val win = (ctx as Activity).window
+        val old = win.attributes.screenBrightness
+        win.attributes = win.attributes.also { it.screenBrightness = 1f }
+        view.keepScreenOn = true
+        onDispose { win.attributes = win.attributes.also { it.screenBrightness = old }; view.keepScreenOn = false }
+    }
+    BackHandler(big) { big = false }
+    Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).padding(bottom = 40.dp)) {
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            RoundBtn("‹", "Back", onClick = onBack)
+            RoundBtn(if (card.favourite) "♥" else "♡", "Toggle favourite", if (card.favourite) Stream.Lime else Stream.Text) { store.toggleFav(card) }
+        }
+        Spacer(Modifier.height(20.dp))
+        Box(Modifier.clip(RoundedCornerShape(26.dp)).clickable { if (card.hasCode) big = true }) { PassCard(card, foot = true) }
+        if (card.hasCode) Text("Tap the code to enlarge", style = T.bodySmall, modifier = Modifier.padding(top = 8.dp, start = 6.dp))
+        Spacer(Modifier.height(16.dp))
+        Column(Modifier.fillMaxWidth().glass().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Type", style = T.bodySmall); Text(card.type, style = T.bodyMedium) }
+            if (card.expiry.isNotBlank()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Expires", style = T.bodySmall); Text(card.expiry, style = T.bodyMedium) }
+            if (card.hasCode) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Number", style = T.bodySmall); Text(card.value, style = T.bodyMedium) }
+            card.fields.forEach { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(it.label, style = T.bodySmall); Text(it.value, style = T.bodyMedium) } }
+            if (card.notes.isNotBlank()) Text(card.notes, style = T.bodyMedium)
+        }
+        Spacer(Modifier.height(18.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Edit", onClick = onEdit)
+            if (card.hasCode) Pill("Copy number", false) {
+                (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("code", card.value))
+            }
+            Pill("Duplicate", false) { store.duplicate(card); onBack() }
+            Pill("Move up", false) { store.move(card.id, -1) }
+            Pill("Move down", false) { store.move(card.id, 1) }
+            Pill("Delete", false) { confirm = true }
+        }
+    }
+    if (big) Box(Modifier.fillMaxSize().background(Color.White).clickable { big = false }, Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CodeFoot(card, Modifier.fillMaxWidth().padding(24.dp))
+            Text(card.value, color = Color.Black, style = T.bodyLarge)
+            Text("Tap to close", color = Color.Gray, style = T.bodySmall, modifier = Modifier.padding(top = 10.dp))
+        }
+    }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false }, containerColor = Color(0xFF1B1E24),
+        title = { Text("Delete ${card.title}?", style = T.titleLarge) }, text = { Text("This removes it from this device.", style = T.bodyMedium) },
+        confirmButton = { TextButton({ store.delete(card.id); confirm = false; onBack() }) { Text("Delete", color = Stream.Coral) } },
+        dismissButton = { TextButton({ confirm = false }) { Text("Keep", color = Stream.Muted) } },
+    )
+}
+
+@Composable
+fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
+    var c by remember { mutableStateOf(initial ?: Card(title = "", org = "")) }
+    val err = Barcode.validate(c.value, c.format)
+    val canSave = c.title.isNotBlank() && err.isEmpty()
+    Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).padding(bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Spacer(Modifier.height(4.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            RoundBtn("‹", "Back", onClick = onClose)
+            Text(if (initial == null) "New pass" else "Edit pass", style = T.titleLarge)
+            Spacer(Modifier.size(46.dp))
+        }
+        PassCard(c.copy(title = c.title.ifBlank { "Card name" }), foot = false)
+        GlassField("Name", c.title, { c = c.copy(title = it) })
+        GlassField("Organisation", c.org, { c = c.copy(org = it) })
+        Text("Colour way", style = T.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            Stream.Ways.forEachIndexed { i, w ->
+                val m = Modifier.size(40.dp).clip(CircleShape)
+                    .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(w.a, w.b)))
+                    .let { if (c.style == i) it.border(2.dp, Stream.Text, CircleShape) else it }
+                    .clickable { c = c.copy(style = i) }
+                Box(m) { }
+            }
+        }
+        Text("Type", style = T.bodySmall)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Card.TYPES.forEach { Chip(it, c.type == it) { c = c.copy(type = it) } } }
+        Text("Code format", style = T.bodySmall)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Card.FORMATS.forEach { (k, l) -> Chip(l, c.format == k) { c = c.copy(format = k) } } }
+        GlassField("Code value", c.value, { c = c.copy(value = it) })
+        if (err.isNotEmpty()) Text(err, color = Stream.Coral, style = T.bodySmall)
+        if (store.folders.isNotEmpty()) {
+            Text("Folder", style = T.bodySmall)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip("None", c.folderId.isEmpty()) { c = c.copy(folderId = "") }
+                store.folders.forEach { f -> Chip(f.name, c.folderId == f.id) { c = c.copy(folderId = f.id) } }
+            }
+        }
+        GlassField("Expiry (optional)", c.expiry, { c = c.copy(expiry = it) })
+        GlassField("Notes", c.notes, { c = c.copy(notes = it) }, singleLine = false)
+        Pill(if (canSave) "Save pass" else "Add a name to save", primary = canSave, modifier = Modifier.fillMaxWidth()) { if (canSave) { store.upsert(c); onClose() } }
+    }
+}
+
+@Composable
+fun SettingsScreen(store: Store, onImported: (Card?) -> Unit) {
+    val ctx = LocalContext.current
+    var msg by remember { mutableStateOf("") }
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) msg = runCatching { ctx.contentResolver.openOutputStream(uri)!!.use { it.write(store.toJson().toString(2).toByteArray()) }; "Backup saved" }.getOrDefault("Couldn't save the backup")
+    }
+    val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val bytes = runCatching { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }.getOrNull()
+            msg = when {
+                bytes == null -> "Couldn't read that file"
+                bytes.firstOrNull() == 'P'.code.toByte() -> store.importPkPass(bytes)?.let { onImported(it); "Pass imported" } ?: "That isn't a valid .pkpass"
+                store.importJson(bytes.decodeToString()) -> "Backup restored"
+                else -> "That isn't a Sleeve backup"
+            }
+        }
+    }
+    Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Spacer(Modifier.height(16.dp))
+        Text("Settings", style = T.displaySmall)
+        Text("Everything stays on this device. No account, no network.", style = T.bodySmall)
+        Row(Modifier.fillMaxWidth().glass().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { Text("Hide app previews", style = T.titleMedium); Text("Blocks screenshots and the recents thumbnail.", style = T.bodySmall) }
+            Switch(store.hidePreviews, { store.setHidePreviewsEnabled(it) }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
+        }
+        Column(Modifier.fillMaxWidth().glass().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Backup", style = T.titleMedium)
+            Text("Export to JSON, restore it later, or import an Apple Wallet .pkpass.", style = T.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("Export") { export.launch("sleeve-backup.json") }
+                Pill("Import", false) { import.launch(arrayOf("*/*")) }
+            }
+            if (msg.isNotEmpty()) Text(msg, color = Stream.Lime, style = T.bodyMedium)
+        }
+        Text("Sleeve 0.1.0 · derived from OSS-DocumentScanner Card Wallet (MIT)", style = T.bodySmall)
+    }
+}
