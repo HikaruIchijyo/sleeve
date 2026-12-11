@@ -1,22 +1,31 @@
 package dev.shadow.sleeve
 
 import android.content.Context
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 import java.util.zip.ZipInputStream
 
 /** Local JSON store. No network, no accounts. Same document shape as the Java build. */
-class Store(ctx: Context) {
+class Store(private val ctx: Context) {
     private val file = File(ctx.filesDir, "sleeve.json")
     private val prefs = ctx.getSharedPreferences("sleeve", Context.MODE_PRIVATE)
     var cards by mutableStateOf(listOf<Card>()); private set
     var folders by mutableStateOf(listOf<Folder>()); private set
     var hidePreviews by mutableStateOf(prefs.getBoolean("hide", false)); private set
+    var trueBlack by mutableStateOf(prefs.getBoolean("trueBlack", false)); private set
+    var autoBackup by mutableStateOf(prefs.getBoolean("autoBackup", false)); private set
+    var backupUri by mutableStateOf(prefs.getString("backupUri", "") ?: ""); private set
+    var lastBackup by mutableStateOf(prefs.getLong("lastBackup", 0L)); private set
+    var sortBy by mutableStateOf(prefs.getString("sortBy", "manual") ?: "manual"); private set
 
     init { runCatching { if (file.exists()) load(JSONObject(file.readText())) } }
 
@@ -35,7 +44,10 @@ class Store(ctx: Context) {
         put("folders", JSONArray().also { a -> folders.forEach { a.put(JSONObject().put("id", it.id).put("name", it.name)) } })
     }
 
-    private fun save() { runCatching { file.writeText(toJson().toString()) } }
+    private fun save() {
+        runCatching { file.writeText(toJson().toString()) }
+        if (autoBackup && backupUri.isNotBlank()) backupToUri(Uri.parse(backupUri), silent = true)
+    }
     private fun commit(c: List<Card>) { cards = c; save() }
 
     fun upsert(c: Card) = commit(if (cards.any { it.id == c.id }) cards.map { if (it.id == c.id) c else it } else listOf(c) + cards)
@@ -49,6 +61,33 @@ class Store(ctx: Context) {
     }
     fun addFolder(name: String) { if (name.isNotBlank()) { folders = folders + Folder(UUID.randomUUID().toString(), name.trim()); save() } }
     fun setHidePreviewsEnabled(v: Boolean) { hidePreviews = v; prefs.edit().putBoolean("hide", v).apply() }
+    fun setTrueBlackEnabled(v: Boolean) { trueBlack = v; prefs.edit().putBoolean("trueBlack", v).apply() }
+    fun setSortBy(v: String) { sortBy = v; prefs.edit().putString("sortBy", v).apply() }
+    fun setAutoBackupEnabled(v: Boolean) { autoBackup = v; prefs.edit().putBoolean("autoBackup", v).apply(); if (v && backupUri.isNotBlank()) backupNow() }
+    fun setBackupUri(uri: Uri?) {
+        backupUri = uri?.toString().orEmpty()
+        prefs.edit().putString("backupUri", backupUri).apply()
+    }
+    fun lastBackupText(): String {
+        if (lastBackup <= 0L) return "Never"
+        return runCatching { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()).format(Date(lastBackup)) }.getOrDefault("Never")
+    }
+    fun backupNow(): Boolean = backupUri.isNotBlank() && backupToUri(Uri.parse(backupUri), silent = false)
+    private fun backupToUri(uri: Uri, silent: Boolean): Boolean = runCatching {
+        ctx.contentResolver.openOutputStream(uri, "wt")?.use { it.write(toJson().toString(2).toByteArray()) }
+            ?: error("no stream")
+        lastBackup = System.currentTimeMillis()
+        prefs.edit().putLong("lastBackup", lastBackup).apply()
+        true
+    }.getOrElse { if (!silent) false else false }
+
+    fun sortedCards(): List<Card> = when (sortBy) {
+        "newest" -> cards.sortedByDescending { it.created }
+        "name" -> cards.sortedBy { it.title.lowercase() }
+        "favourites" -> cards.sortedWith(compareByDescending<Card> { it.favourite }.thenByDescending { it.created })
+        else -> cards
+    }
+
     fun importJson(text: String): Boolean = runCatching { load(JSONObject(text), merge = true); save() }.isSuccess
 
     /** Reads an Apple Wallet .pkpass (zip with pass.json). Returns the new card or null. */

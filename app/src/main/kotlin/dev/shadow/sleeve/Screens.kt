@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -51,7 +52,7 @@ fun WalletScreen(store: Store, onOpen: (Card) -> Unit) {
     var q by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("all") }
     var newFolder by remember { mutableStateOf(false) }
-    val list = store.cards.filter {
+    val list = store.sortedCards().filter {
         (filter == "all" || (filter == "fav" && it.favourite) || it.folderId == filter) && (q.isBlank() || it.matches(q))
     }
     Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 22.dp)) {
@@ -235,6 +236,22 @@ fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
 }
 
 @Composable
+private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(title, style = T.titleMedium, modifier = Modifier.padding(start = 6.dp, top = 6.dp))
+        Column(Modifier.fillMaxWidth().glass().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+    }
+}
+
+@Composable
+private fun SettingRow(title: String, subtitle: String, trailing: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) { Text(title, style = T.titleMedium); Text(subtitle, style = T.bodySmall) }
+        trailing()
+    }
+}
+
+@Composable
 fun SettingsScreen(store: Store, onImported: (Card?) -> Unit) {
     val ctx = LocalContext.current
     var msg by remember { mutableStateOf("") }
@@ -259,16 +276,56 @@ fun SettingsScreen(store: Store, onImported: (Card?) -> Unit) {
             }
         }
     }
-    Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    val pickAutoBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            runCatching {
+                ctx.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            }
+            store.setBackupUri(uri)
+            store.setAutoBackupEnabled(true)
+            msg = if (store.backupNow()) "Auto backup enabled" else "Auto backup enabled, but first backup failed"
+        }
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).systemBarsPadding().padding(horizontal = 22.dp).padding(bottom = 130.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Spacer(Modifier.height(16.dp))
         Text("Settings", style = T.displaySmall)
         Text("Everything stays on this device. No account, no network.", style = T.bodySmall)
-        Row(Modifier.fillMaxWidth().glass().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { Text("Hide app previews", style = T.titleMedium); Text("Blocks screenshots and the recents thumbnail.", style = T.bodySmall) }
-            Switch(store.hidePreviews, { store.setHidePreviewsEnabled(it) }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
+
+        Section("Appearance") {
+            SettingRow("True black", "Use a pure black background for AMOLED screens.") {
+                Switch(store.trueBlack, { store.setTrueBlackEnabled(it) }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
+            }
+            Text("Card order", style = T.titleMedium)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("manual" to "Manual", "newest" to "Newest", "name" to "Name", "favourites" to "Favourites").forEach { (k, label) ->
+                    Chip(label, store.sortBy == k) { store.setSortBy(k) }
+                }
+            }
         }
-        Column(Modifier.fillMaxWidth().glass().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Backup", style = T.titleMedium)
+
+        Section("Security") {
+            SettingRow("Hide app previews", "Block screenshots and hide the recents thumbnail.") {
+                Switch(store.hidePreviews, { store.setHidePreviewsEnabled(it) }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
+            }
+        }
+
+        Section("Backup") {
+            SettingRow("Auto backup", "Automatically write a JSON backup after changes.") {
+                Switch(store.autoBackup, { on ->
+                    if (on && store.backupUri.isBlank()) pickAutoBackup.launch("sleeve-backup.json") else store.setAutoBackupEnabled(on)
+                }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Backup file", style = T.titleMedium)
+                Text(if (store.backupUri.isBlank()) "No backup file selected." else store.backupUri.substringAfterLast('/').substringAfterLast("%2F").ifBlank { "Backup file selected" }, style = T.bodySmall)
+                Text("Last backup: ${store.lastBackupText()}", style = T.bodySmall)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("Choose file", false) { pickAutoBackup.launch("sleeve-backup.json") }
+                Pill("Back up now", false) { msg = if (store.backupNow()) "Backup saved" else "Choose a backup file first" }
+            }
+            Text("Manual backup", style = T.titleMedium)
             Text("Export to JSON, restore it later, or import an Apple Wallet .pkpass / OSS Card Wallet backup.", style = T.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Pill("Export") { export.launch("sleeve-backup.json") }
@@ -276,6 +333,12 @@ fun SettingsScreen(store: Store, onImported: (Card?) -> Unit) {
             }
             if (msg.isNotEmpty()) Text(msg, color = Stream.Lime, style = T.bodyMedium)
         }
-        Text("Sleeve 0.1.0 · derived from OSS-DocumentScanner Card Wallet (MIT)", style = T.bodySmall)
+
+        Section("About") {
+            Text("Sleeve", style = T.titleLarge)
+            Text("Version 0.1.1", style = T.bodyMedium)
+            Text("A modern card wallet for passes, loyalty cards, tickets and IDs. Your data stays on this device.", style = T.bodySmall)
+            Text("Derived from OSS-DocumentScanner Card Wallet (MIT) by Martin Guillon / Akylas. Sleeve rework by HikaruIchijyo.", style = T.bodySmall)
+        }
     }
 }

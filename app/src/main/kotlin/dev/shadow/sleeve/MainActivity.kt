@@ -27,7 +27,7 @@ class MainActivity : ComponentActivity() {
             runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() }?.let { store.importPkPass(it) } }
         }
         setContent {
-            SleeveTheme {
+            SleeveTheme(trueBlack = store.trueBlack) {
                 var screen by remember { mutableStateOf<Screen>(Screen.Wallet) }
                 LaunchedEffect(store.hidePreviews) {
                     if (store.hidePreviews) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -36,7 +36,7 @@ class MainActivity : ComponentActivity() {
                 BackHandler(screen != Screen.Wallet) {
                     screen = when (val s = screen) { is Screen.Editor -> if (s.id != null) Screen.Detail(s.id) else Screen.Wallet; else -> Screen.Wallet }
                 }
-                Ground {
+                Ground(trueBlack = store.trueBlack) {
                     when (val s = screen) {
                         Screen.Wallet -> WalletScreen(store) { screen = Screen.Detail(it.id) }
                         Screen.Settings -> SettingsScreen(store) { screen = Screen.Wallet }

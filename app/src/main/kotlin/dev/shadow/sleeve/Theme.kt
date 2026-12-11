@@ -45,11 +45,12 @@ object Stream {
 }
 
 @Composable
-fun SleeveTheme(content: @Composable () -> Unit) {
+fun SleeveTheme(trueBlack: Boolean = false, content: @Composable () -> Unit) {
     val base = TextStyle(fontFamily = Stream.Body, color = Stream.Text)
+    val bg = if (trueBlack) Color.Black else Stream.Ink
     MaterialTheme(
-        colorScheme = darkColorScheme(primary = Stream.Lime, onPrimary = Stream.OnLime, background = Stream.Ink,
-            surface = Stream.Ink, onSurface = Stream.Text, onBackground = Stream.Text),
+        colorScheme = darkColorScheme(primary = Stream.Lime, onPrimary = Stream.OnLime, background = bg,
+            surface = bg, onSurface = Stream.Text, onBackground = Stream.Text),
         typography = Typography(
             displaySmall = TextStyle(fontFamily = Stream.Display, fontSize = 34.sp, color = Stream.Text),
             titleLarge = TextStyle(fontFamily = Stream.Display, fontSize = 22.sp, color = Stream.Text),
@@ -64,11 +65,14 @@ fun SleeveTheme(content: @Composable () -> Unit) {
 
 /** Soft glow ground used behind every screen. */
 @Composable
-fun Ground(content: @Composable BoxScope.() -> Unit) {
+fun Ground(trueBlack: Boolean = false, content: @Composable BoxScope.() -> Unit) {
+    val bg = if (trueBlack) Color.Black else Stream.Ink
     Box(
-        Modifier.fillMaxSize().background(Stream.Ink).drawBehind {
-            drawRect(Brush.radialGradient(listOf(Stream.Lime.copy(alpha = .16f), Color.Transparent), Offset(size.width * .9f, 0f), size.width * .9f))
-            drawRect(Brush.radialGradient(listOf(Color(0x265A78FF), Color.Transparent), Offset(0f, size.height * .45f), size.width))
+        Modifier.fillMaxSize().background(bg).drawBehind {
+            if (!trueBlack) {
+                drawRect(Brush.radialGradient(listOf(Stream.Lime.copy(alpha = .16f), Color.Transparent), Offset(size.width * .9f, 0f), size.width * .9f))
+                drawRect(Brush.radialGradient(listOf(Color(0x265A78FF), Color.Transparent), Offset(0f, size.height * .45f), size.width))
+            }
         },
     ) { content() }
 }
