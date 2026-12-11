@@ -2,6 +2,15 @@
 
 All notable changes to Sleeve are documented here.
 
+## [0.1.5] - 2026-12-11
+
+### Added
+- Apple Wallet-style **Stack** view (overlapping cards) as default.
+
+### Fixed
+- OSS Card Wallet / OSS-DocumentScanner backup import now imports card images too (not just metadata/codes).
+- Accept image-only backup cards (ID/passport/vehicle cards with no barcode).
+
 ## [0.1.4] - 2026-12-11
 
 ### Fixed

@@ -64,7 +64,7 @@ fun WalletScreen(store: Store, onOpen: (Card) -> Unit) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column { Text("Sleeve", style = T.bodySmall); Text("Your passes", style = T.displaySmall) }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("cards" to "▢", "grid" to "▦", "list" to "≡").forEach { (k, g) ->
+                listOf("stack" to "▥", "cards" to "▢", "grid" to "▦", "list" to "≡").forEach { (k, g) ->
                     val on = store.viewStyle == k
                     Box(Modifier.size(38.dp).clip(CircleShape).then(if (on) Modifier.background(Stream.Lime) else Modifier.glass(CircleShape)).clickable { store.setViewStylePref(k) }, Alignment.Center) {
                         Text(g, color = if (on) Stream.OnLime else Stream.Muted, style = T.labelLarge)
@@ -92,6 +92,21 @@ fun WalletScreen(store: Store, onOpen: (Card) -> Unit) {
             }
         } else LazyColumn(contentPadding = PaddingValues(bottom = 130.dp), verticalArrangement = Arrangement.spacedBy(if (store.viewStyle == "grid") 10.dp else 12.dp)) {
             when (store.viewStyle) {
+                "stack" -> {
+                    item(key = "stack") {
+                        val peek = 84.dp
+                        val cardH = 220.dp
+                        val totalH = cardH + peek * (list.size - 1).coerceAtLeast(0)
+                        Box(Modifier.fillMaxWidth().height(totalH)) {
+                            list.forEachIndexed { idx, c ->
+                                val img = c.images.firstOrNull()?.let { store.imageFile(c.id, it) }
+                                Box(Modifier.fillMaxWidth().padding(top = peek * idx)) {
+                                    PassCard(c, Modifier.fillMaxWidth(), imageFile = img) { onOpen(c) }
+                                }
+                            }
+                        }
+                    }
+                }
                 "grid" -> {
                     val rows = list.chunked(2)
                     itemsIndexed(rows, key = { _, row -> row.joinToString("|") { it.id } }) { _, row ->
@@ -393,7 +408,7 @@ fun SettingsScreen(store: Store, onImported: (Card?) -> Unit) {
             }
             Text("View style", style = T.titleMedium)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("cards" to "Cards", "grid" to "Grid", "list" to "List").forEach { (k, label) ->
+                listOf("stack" to "Stack", "cards" to "Cards", "grid" to "Grid", "list" to "List").forEach { (k, label) ->
                     Chip(label, store.viewStyle == k) { store.setViewStylePref(k) }
                 }
             }
@@ -437,7 +452,7 @@ fun SettingsScreen(store: Store, onImported: (Card?) -> Unit) {
 
         Section("About") {
             Text("Sleeve", style = T.titleLarge)
-            Text("Version 0.1.4", style = T.bodyMedium)
+            Text("Version 0.1.5", style = T.bodyMedium)
             Text("A modern card wallet for passes, loyalty cards, tickets and IDs. Your data stays on this device.", style = T.bodySmall)
             Text("Derived from OSS-DocumentScanner Card Wallet (MIT) by Martin Guillon / Akylas. Sleeve rework by HikaruIchijyo.", style = T.bodySmall)
         }

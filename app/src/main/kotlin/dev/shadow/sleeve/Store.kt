@@ -30,7 +30,7 @@ class Store(private val ctx: Context) {
     var backupUri by mutableStateOf(prefs.getString("backupUri", "") ?: ""); private set
     var lastBackup by mutableStateOf(prefs.getLong("lastBackup", 0L)); private set
     var sortBy by mutableStateOf(prefs.getString("sortBy", "manual") ?: "manual"); private set
-    var viewStyle by mutableStateOf(prefs.getString("viewStyle", "cards") ?: "cards"); private set
+    var viewStyle by mutableStateOf(prefs.getString("viewStyle", "stack") ?: "stack"); private set
 
     init { runCatching { if (file.exists()) load(JSONObject(file.readText())) } }
 
@@ -184,19 +184,51 @@ class Store(private val ctx: Context) {
                 }
             }
         }
-        var added = 0
-        entries.filterKeys { it.endsWith("/data.json") || it == "data.json" }.forEach { (_, b) ->
-            val o = runCatching { JSONObject(b.decodeToString()) }.getOrNull() ?: return@forEach
-            val card = cardFromOssDoc(o, folderNames) ?: return@forEach
-            if (cards.none { it.id == card.id }) { upsert(card); added++ }
+        fun isImage(name: String): Boolean {
+            val n = name.lowercase()
+            return n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".png") || n.endsWith(".webp")
         }
-        // Some backups may store documents as top-level json objects named differently; fallback: scan all jsons.
+        fun importImagesFor(docId: String, cardId: String): List<String> {
+            // images live under data/<docId>/... or near the json
+            val prefix = "data/$docId/"
+            val candidates = entries.filterKeys { (it.startsWith(prefix) || it.contains("/$docId/")) && isImage(it) }
+                .toSortedMap() // stable order
+            val dir = File(ctx.filesDir, "cards/$cardId").apply { mkdirs() }
+            val out = mutableListOf<String>()
+            candidates.values.forEachIndexed { idx, imgBytes ->
+                val bmp = runCatching { android.graphics.BitmapFactory.decodeByteArray(imgBytes, 0, imgBytes.size) }.getOrNull() ?: return@forEachIndexed
+                val scaled = scaleBitmap(bmp, 1600)
+                val name = "oss_${idx}.jpg"
+                runCatching { FileOutputStream(File(dir, name)).use { scaled.compress(Bitmap.CompressFormat.JPEG, 88, it) } }
+                if (scaled !== bmp) scaled.recycle()
+                bmp.recycle()
+                out += name
+            }
+            return out
+        }
+
+        var added = 0
+        val handledIds = mutableSetOf<String>()
+        entries.filterKeys { it.endsWith("/data.json") || it == "data.json" }.forEach { (path, b) ->
+            val o = runCatching { JSONObject(b.decodeToString()) }.getOrNull() ?: return@forEach
+            val base = cardFromOssDoc(o, folderNames) ?: return@forEach
+            if (cards.any { it.id == base.id } || !handledIds.add(base.id)) return@forEach
+            val docId = o.optString("id").ifBlank { path.removeSuffix("/data.json").substringAfterLast('/') }
+            val imgs = importImagesFor(docId, base.id)
+            val card = if (imgs.isNotEmpty()) base.copy(images = (base.images + imgs).distinct()) else base
+            upsert(card); added++
+        }
+        // Fallback: scan all jsons that look like documents.
         if (added == 0) {
-            entries.filterKeys { it.endsWith(".json") && it != "folders.json" && !it.contains("metadata") }.forEach { (_, b) ->
+            entries.filterKeys { it.endsWith(".json") && it != "folders.json" && !it.contains("metadata") }.forEach { (path, b) ->
                 val o = runCatching { JSONObject(b.decodeToString()) }.getOrNull() ?: return@forEach
                 if (!o.has("pages") && !o.has("name")) return@forEach
-                val card = cardFromOssDoc(o, folderNames) ?: return@forEach
-                if (cards.none { it.id == card.id }) { upsert(card); added++ }
+                val base = cardFromOssDoc(o, folderNames) ?: return@forEach
+                if (cards.any { it.id == base.id } || !handledIds.add(base.id)) return@forEach
+                val docId = o.optString("id").ifBlank { path.substringBeforeLast('/').substringAfterLast('/') }
+                val imgs = importImagesFor(docId, base.id)
+                val card = if (imgs.isNotEmpty()) base.copy(images = (base.images + imgs).distinct()) else base
+                upsert(card); added++
             }
         }
         added
@@ -223,7 +255,8 @@ class Store(private val ctx: Context) {
             value = o.optString("barcodeValue").ifBlank { o.optString("qrcode") }
             if (value.isNotBlank()) format = mapOssFormat(o.optString("barcodeFormat").ifBlank { o.optString("format") })
         }
-        if (name.isBlank() && value.isBlank()) return null
+        val hasPages = (pages?.length() ?: 0) > 0
+        if (name.isBlank() && value.isBlank() && !hasPages) return null
         val id = o.optString("id", UUID.randomUUID().toString())
         val extra = o.optJSONObject("extra")
         val org = extra?.optString("org").orEmpty().ifBlank { extra?.optString("organization").orEmpty() }
