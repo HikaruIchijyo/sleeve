@@ -66,7 +66,7 @@ fun WalletScreen(store: Store, onOpen: (Card) -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("cards" to "▢", "grid" to "▦", "list" to "≡").forEach { (k, g) ->
                     val on = store.viewStyle == k
-                    Box(Modifier.size(38.dp).clip(CircleShape).then(if (on) Modifier.background(Stream.Lime) else Modifier.glass(CircleShape)).clickable { store.setViewStyle(k) }, Alignment.Center) {
+                    Box(Modifier.size(38.dp).clip(CircleShape).then(if (on) Modifier.background(Stream.Lime) else Modifier.glass(CircleShape)).clickable { store.setViewStylePref(k) }, Alignment.Center) {
                         Text(g, color = if (on) Stream.OnLime else Stream.Muted, style = T.labelLarge)
                     }
                 }
@@ -394,7 +394,7 @@ fun SettingsScreen(store: Store, onImported: (Card?) -> Unit) {
             Text("View style", style = T.titleMedium)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("cards" to "Cards", "grid" to "Grid", "list" to "List").forEach { (k, label) ->
-                    Chip(label, store.viewStyle == k) { store.setViewStyle(k) }
+                    Chip(label, store.viewStyle == k) { store.setViewStylePref(k) }
                 }
             }
             Text("Card order", style = T.titleMedium)
@@ -437,7 +437,7 @@ fun SettingsScreen(store: Store, onImported: (Card?) -> Unit) {
 
         Section("About") {
             Text("Sleeve", style = T.titleLarge)
-            Text("Version 0.1.3", style = T.bodyMedium)
+            Text("Version 0.1.4", style = T.bodyMedium)
             Text("A modern card wallet for passes, loyalty cards, tickets and IDs. Your data stays on this device.", style = T.bodySmall)
             Text("Derived from OSS-DocumentScanner Card Wallet (MIT) by Martin Guillon / Akylas. Sleeve rework by HikaruIchijyo.", style = T.bodySmall)
         }
