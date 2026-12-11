@@ -1,13 +1,17 @@
 package dev.shadow.sleeve
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -51,7 +55,10 @@ class Store(private val ctx: Context) {
     private fun commit(c: List<Card>) { cards = c; save() }
 
     fun upsert(c: Card) = commit(if (cards.any { it.id == c.id }) cards.map { if (it.id == c.id) c else it } else listOf(c) + cards)
-    fun delete(id: String) = commit(cards.filter { it.id != id })
+    fun delete(id: String) {
+        runCatching { File(ctx.filesDir, "cards/$id").deleteRecursively() }
+        commit(cards.filter { it.id != id })
+    }
     fun duplicate(c: Card) = upsert(c.copy(id = UUID.randomUUID().toString(), title = c.title + " copy", favourite = false))
     fun toggleFav(c: Card) = upsert(c.copy(favourite = !c.favourite))
     fun move(id: String, delta: Int) {
@@ -86,6 +93,53 @@ class Store(private val ctx: Context) {
         "name" -> cards.sortedBy { it.title.lowercase() }
         "favourites" -> cards.sortedWith(compareByDescending<Card> { it.favourite }.thenByDescending { it.created })
         else -> cards
+    }
+
+    fun imageFile(cardId: String, name: String): File = File(ctx.filesDir, "cards/$cardId/$name")
+
+    fun addImageFromUri(cardId: String, uri: Uri): String? = runCatching {
+        val dir = File(ctx.filesDir, "cards/$cardId").apply { mkdirs() }
+        val name = "img_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg"
+        val bmp = ctx.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) } ?: return null
+        val scaled = scaleBitmap(bmp, 1600)
+        FileOutputStream(File(dir, name)).use { scaled.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+        if (scaled !== bmp) scaled.recycle()
+        bmp.recycle()
+        name
+    }.getOrNull()
+
+    fun importPdf(cardId: String, uri: Uri): List<String> = runCatching {
+        val dir = File(ctx.filesDir, "cards/$cardId").apply { mkdirs() }
+        val pfd: ParcelFileDescriptor = ctx.contentResolver.openFileDescriptor(uri, "r") ?: return emptyList()
+        val renderer = PdfRenderer(pfd)
+        val out = mutableListOf<String>()
+        val maxPages = minOf(renderer.pageCount, 10)
+        for (i in 0 until maxPages) {
+            val page = renderer.openPage(i)
+            val w = (page.width * 2).coerceAtMost(1600)
+            val h = (page.height * (w.toFloat() / page.width)).toInt().coerceAtLeast(1)
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            bmp.eraseColor(android.graphics.Color.WHITE)
+            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            page.close()
+            val name = "pdf_${System.currentTimeMillis()}_${i}.jpg"
+            FileOutputStream(File(dir, name)).use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+            bmp.recycle()
+            out += name
+        }
+        renderer.close(); pfd.close()
+        out
+    }.getOrDefault(emptyList())
+
+    fun removeImage(cardId: String, name: String) {
+        runCatching { imageFile(cardId, name).delete() }
+    }
+
+    private fun scaleBitmap(src: Bitmap, max: Int): Bitmap {
+        val w = src.width; val h = src.height; val m = maxOf(w, h)
+        if (m <= max) return src
+        val scale = max.toFloat() / m.toFloat()
+        return Bitmap.createScaledBitmap(src, (w * scale).toInt().coerceAtLeast(1), (h * scale).toInt().coerceAtLeast(1), true)
     }
 
     fun importJson(text: String): Boolean = runCatching { load(JSONObject(text), merge = true); save() }.isSuccess

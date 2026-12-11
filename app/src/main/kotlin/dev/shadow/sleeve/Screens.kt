@@ -32,6 +32,10 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import android.graphics.BitmapFactory
 
 private val T: Typography @Composable get() = MaterialTheme.typography
 
@@ -129,6 +133,20 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
                 Text("Tap the code to show it full screen for scanning.", style = T.bodySmall)
             }
         }
+        if (card.images.isNotEmpty()) {
+            Spacer(Modifier.height(16.dp))
+            Column(Modifier.fillMaxWidth().glass().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Photos / documents", style = T.titleMedium)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    card.images.forEach { name ->
+                        val bmp = remember(name, card.id) { runCatching { BitmapFactory.decodeFile(store.imageFile(card.id, name).path)?.asImageBitmap() }.getOrNull() }
+                        if (bmp != null) {
+                            Image(bmp, "Card photo", Modifier.height(180.dp).clip(RoundedCornerShape(16.dp)), contentScale = ContentScale.Fit)
+                        }
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(16.dp))
         Column(Modifier.fillMaxWidth().glass().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Type", style = T.bodySmall); Text(card.type, style = T.bodyMedium) }
@@ -172,13 +190,25 @@ fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
     val canSave = c.title.isNotBlank() && err.isEmpty()
     val ctx = LocalContext.current
     var scanMsg by remember { mutableStateOf("") }
+    var imgMsg by remember { mutableStateOf("") }
     val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val hit = runCatching {
-                ctx.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) }
+                ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
             }.getOrNull()?.let { bmp -> Barcode.decode(bmp) }
             if (hit != null) { c = c.copy(value = hit.value, format = hit.format); scanMsg = "Code detected (${hit.format.replace('_',' ')})" }
             else scanMsg = "No QR or barcode found in that photo."
+        }
+    }
+    val addPhotos = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val added = uris.mapNotNull { uri -> store.addImageFromUri(c.id, uri) }
+        if (added.isNotEmpty()) { c = c.copy(images = c.images + added); imgMsg = "Added ${added.size} photo(s)." }
+    }
+    val addPdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val added = store.importPdf(c.id, uri)
+            if (added.isNotEmpty()) { c = c.copy(images = c.images + added); imgMsg = "Imported ${added.size} page(s) from PDF." }
+            else imgMsg = "Couldn't read that PDF."
         }
     }
 
@@ -230,6 +260,26 @@ fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
             }
         }
         GlassField("Expiry (optional)", c.expiry, { c = c.copy(expiry = it) })
+        Text("Photos / documents", style = T.bodySmall)
+        Text("For ID cards, passports, or cards without a QR/barcode, attach photos or a PDF.", style = T.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Add photos", false) { addPhotos.launch(arrayOf("image/*")) }
+            Pill("Import PDF", false) { addPdf.launch(arrayOf("application/pdf")) }
+        }
+        if (c.images.isNotEmpty()) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                c.images.forEach { name ->
+                    val bmp = remember(name, c.id) { runCatching { BitmapFactory.decodeFile(store.imageFile(c.id, name).path)?.asImageBitmap() }.getOrNull() }
+                    Box(Modifier.size(110.dp, 76.dp).clip(RoundedCornerShape(14.dp)).background(Color(0x22FFFFFF))) {
+                        if (bmp != null) Image(bmp, "Card photo", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(28.dp).clip(CircleShape).background(Color(0xCC000000)).clickable {
+                            store.removeImage(c.id, name); c = c.copy(images = c.images.filterNot { it == name })
+                        }, Alignment.Center) { Text("×", color = Color.White, style = T.bodySmall) }
+                    }
+                }
+            }
+        }
+        if (imgMsg.isNotEmpty()) Text(imgMsg, color = Stream.Lime, style = T.bodySmall)
         GlassField("Notes", c.notes, { c = c.copy(notes = it) }, singleLine = false)
         Pill(if (canSave) "Save pass" else "Add a name to save", primary = canSave, modifier = Modifier.fillMaxWidth()) { if (canSave) { store.upsert(c); onClose() } }
     }
@@ -336,7 +386,7 @@ fun SettingsScreen(store: Store, onImported: (Card?) -> Unit) {
 
         Section("About") {
             Text("Sleeve", style = T.titleLarge)
-            Text("Version 0.1.1", style = T.bodyMedium)
+            Text("Version 0.1.2", style = T.bodyMedium)
             Text("A modern card wallet for passes, loyalty cards, tickets and IDs. Your data stays on this device.", style = T.bodySmall)
             Text("Derived from OSS-DocumentScanner Card Wallet (MIT) by Martin Guillon / Akylas. Sleeve rework by HikaruIchijyo.", style = T.bodySmall)
         }

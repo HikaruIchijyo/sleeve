@@ -14,6 +14,7 @@ data class Card(
     val notes: String = "", val folderId: String = "", val favourite: Boolean = false,
     val expiry: String = "", val created: Long = System.currentTimeMillis(),
     val fields: List<Field> = emptyList(),
+    val images: List<String> = emptyList(),
 ) {
     val formatLabel get() = FORMATS.firstOrNull { it.first == format }?.second ?: "Code"
     val hasCode get() = value.isNotBlank()
@@ -30,6 +31,7 @@ data class Card(
         put("barcodeFormat", format); put("barcodeValue", value); put("notes", notes)
         put("folderId", folderId); put("favourite", favourite); put("expiry", expiry); put("created", created)
         put("fields", JSONArray().also { a -> fields.forEach { a.put(JSONObject().put("label", it.label).put("value", it.value)) } })
+        put("images", JSONArray().also { a -> images.forEach { a.put(it) } })
     }
 
     companion object {
@@ -41,6 +43,7 @@ data class Card(
 
         fun fromJson(o: JSONObject): Card {
             val fl = o.optJSONArray("fields")
+            val imgs = o.optJSONArray("images")
             return Card(
                 id = o.optString("id", UUID.randomUUID().toString()), title = o.optString("title"),
                 org = o.optString("org"), type = o.optString("type", "Loyalty"), style = o.optInt("style"),
@@ -50,6 +53,7 @@ data class Card(
                 created = o.optLong("created", System.currentTimeMillis()),
                 fields = (0 until (fl?.length() ?: 0)).mapNotNull { fl?.optJSONObject(it) }
                     .map { Field(it.optString("label"), it.optString("value")) },
+                images = (0 until (imgs?.length() ?: 0)).mapNotNull { imgs?.optString(it) }.filter { it.isNotBlank() },
             )
         }
     }
