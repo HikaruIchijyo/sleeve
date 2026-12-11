@@ -61,8 +61,17 @@ fun WalletScreen(store: Store, onOpen: (Card) -> Unit) {
     }
     Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 22.dp)) {
         Spacer(Modifier.height(16.dp))
-        Text("Sleeve", style = T.bodySmall)
-        Text("Your passes", style = T.displaySmall)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column { Text("Sleeve", style = T.bodySmall); Text("Your passes", style = T.displaySmall) }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("cards" to "▢", "grid" to "▦", "list" to "≡").forEach { (k, g) ->
+                    val on = store.viewStyle == k
+                    Box(Modifier.size(38.dp).clip(CircleShape).then(if (on) Modifier.background(Stream.Lime) else Modifier.glass(CircleShape)).clickable { store.setViewStyle(k) }, Alignment.Center) {
+                        Text(g, color = if (on) Stream.OnLime else Stream.Muted, style = T.labelLarge)
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(16.dp))
         BasicTextField(
             q, { q = it }, singleLine = true, textStyle = T.bodyLarge, cursorBrush = SolidColor(Stream.Lime),
@@ -81,9 +90,32 @@ fun WalletScreen(store: Store, onOpen: (Card) -> Unit) {
             Box(Modifier.fillMaxSize().padding(bottom = 120.dp), Alignment.Center) {
                 Text(if (store.cards.isEmpty()) "No passes yet. Tap + to add your first card." else "Nothing matches. Try another search.", style = T.bodySmall)
             }
-        } else LazyColumn(contentPadding = PaddingValues(bottom = 130.dp)) {
-            itemsIndexed(list, key = { _, c -> c.id }) { _, c ->
-                PassCard(c, Modifier.fillMaxWidth()) { onOpen(c) }
+        } else LazyColumn(contentPadding = PaddingValues(bottom = 130.dp), verticalArrangement = Arrangement.spacedBy(if (store.viewStyle == "grid") 10.dp else 12.dp)) {
+            when (store.viewStyle) {
+                "grid" -> {
+                    val rows = list.chunked(2)
+                    itemsIndexed(rows, key = { _, row -> row.joinToString("|") { it.id } }) { _, row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            row.forEach { c ->
+                                val img = c.images.firstOrNull()?.let { store.imageFile(c.id, it) }
+                                PassCard(c, Modifier.weight(1f), imageFile = img) { onOpen(c) }
+                            }
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+                "list" -> {
+                    itemsIndexed(list, key = { _, c -> c.id }) { _, c ->
+                        val img = c.images.firstOrNull()?.let { store.imageFile(c.id, it) }
+                        CardRow(c, img) { onOpen(c) }
+                    }
+                }
+                else -> {
+                    itemsIndexed(list, key = { _, c -> c.id }) { _, c ->
+                        val img = c.images.firstOrNull()?.let { store.imageFile(c.id, it) }
+                        PassCard(c, Modifier.fillMaxWidth(), imageFile = img) { onOpen(c) }
+                    }
+                }
             }
         }
     }
@@ -120,7 +152,34 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
             RoundBtn(if (card.favourite) "♥" else "♡", "Toggle favourite", if (card.favourite) Stream.Lime else Stream.Text) { store.toggleFav(card) }
         }
         Spacer(Modifier.height(20.dp))
-        Box(Modifier.clip(RoundedCornerShape(26.dp))) { PassCard(card, foot = false) }
+        val front = card.images.firstOrNull()?.let { store.imageFile(card.id, it) }
+        PassCard(card, Modifier.fillMaxWidth(), foot = false, imageFile = front)
+
+        if (card.images.isNotEmpty()) {
+            Spacer(Modifier.height(16.dp))
+            Column(Modifier.fillMaxWidth().glass().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(if (card.images.size == 2) "Front & back" else "Photos / documents", style = T.titleMedium)
+                if (card.images.size == 2) {
+                    card.images.forEachIndexed { idx, name ->
+                        val bmp = remember(name, card.id) { runCatching { BitmapFactory.decodeFile(store.imageFile(card.id, name).path)?.asImageBitmap() }.getOrNull() }
+                        if (bmp != null) {
+                            Text(if (idx == 0) "Front" else "Back", style = T.bodySmall)
+                            Image(bmp, if (idx == 0) "Front of ${card.title}" else "Back of ${card.title}", Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)), contentScale = ContentScale.FillWidth)
+                        }
+                    }
+                } else {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        card.images.forEach { name ->
+                            val bmp = remember(name, card.id) { runCatching { BitmapFactory.decodeFile(store.imageFile(card.id, name).path)?.asImageBitmap() }.getOrNull() }
+                            if (bmp != null) {
+                                Image(bmp, "Card photo", Modifier.height(220.dp).clip(RoundedCornerShape(16.dp)), contentScale = ContentScale.Fit)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (card.hasCode) {
             Spacer(Modifier.height(16.dp))
             Column(Modifier.fillMaxWidth().glass().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -131,20 +190,6 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
                 Box(Modifier.clip(RoundedCornerShape(18.dp)).clickable { big = true }) { CodeFoot(card) }
                 Text(card.value, style = T.bodyMedium)
                 Text("Tap the code to show it full screen for scanning.", style = T.bodySmall)
-            }
-        }
-        if (card.images.isNotEmpty()) {
-            Spacer(Modifier.height(16.dp))
-            Column(Modifier.fillMaxWidth().glass().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Photos / documents", style = T.titleMedium)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    card.images.forEach { name ->
-                        val bmp = remember(name, card.id) { runCatching { BitmapFactory.decodeFile(store.imageFile(card.id, name).path)?.asImageBitmap() }.getOrNull() }
-                        if (bmp != null) {
-                            Image(bmp, "Card photo", Modifier.height(180.dp).clip(RoundedCornerShape(16.dp)), contentScale = ContentScale.Fit)
-                        }
-                    }
-                }
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -346,6 +391,12 @@ fun SettingsScreen(store: Store, onImported: (Card?) -> Unit) {
             SettingRow("True black", "Use a pure black background for AMOLED screens.") {
                 Switch(store.trueBlack, { store.setTrueBlackEnabled(it) }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
             }
+            Text("View style", style = T.titleMedium)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("cards" to "Cards", "grid" to "Grid", "list" to "List").forEach { (k, label) ->
+                    Chip(label, store.viewStyle == k) { store.setViewStyle(k) }
+                }
+            }
             Text("Card order", style = T.titleMedium)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("manual" to "Manual", "newest" to "Newest", "name" to "Name", "favourites" to "Favourites").forEach { (k, label) ->
@@ -386,7 +437,7 @@ fun SettingsScreen(store: Store, onImported: (Card?) -> Unit) {
 
         Section("About") {
             Text("Sleeve", style = T.titleLarge)
-            Text("Version 0.1.2", style = T.bodyMedium)
+            Text("Version 0.1.3", style = T.bodyMedium)
             Text("A modern card wallet for passes, loyalty cards, tickets and IDs. Your data stays on this device.", style = T.bodySmall)
             Text("Derived from OSS-DocumentScanner Card Wallet (MIT) by Martin Guillon / Akylas. Sleeve rework by HikaruIchijyo.", style = T.bodySmall)
         }

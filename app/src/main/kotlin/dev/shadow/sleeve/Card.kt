@@ -35,7 +35,7 @@ data class Card(
     }
 
     companion object {
-        val TYPES = listOf("Loyalty", "Gift", "Ticket", "Boarding", "Membership", "Transit", "ID", "Other")
+        val TYPES = listOf("Loyalty", "Gift", "Ticket", "Boarding", "Membership", "Transit", "ID", "Vehicle", "Passport", "Other")
         val FORMATS = listOf(
             "QR_CODE" to "QR", "CODE_128" to "Code 128", "EAN_13" to "EAN-13", "CODE_39" to "Code 39",
             "PDF_417" to "PDF417", "AZTEC" to "Aztec", "DATA_MATRIX" to "Data Matrix", "UPC_A" to "UPC-A",

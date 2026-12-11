@@ -1,5 +1,6 @@
 package dev.shadow.sleeve
 
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -46,27 +48,56 @@ fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** The pass: colour way, brand, title and optional barcode foot. */
+/** The pass: colour way, brand, title and optional barcode foot. Shows front image for ID/photo cards. */
 @Composable
-fun PassCard(card: Card, modifier: Modifier = Modifier, foot: Boolean = false, onClick: (() -> Unit)? = null) {
+fun PassCard(card: Card, modifier: Modifier = Modifier, foot: Boolean = false, imageFile: java.io.File? = null, onClick: (() -> Unit)? = null) {
     val w = Stream.Ways[card.style.coerceIn(0, 7)]
     val shape = RoundedCornerShape(26.dp)
+    val bmp = remember(imageFile?.path, card.id) { imageFile?.takeIf { it.exists() }?.let { runCatching { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }.getOrNull() } }
     Column(
-        modifier.clip(shape).background(Brush.linearGradient(listOf(w.a, w.b)))
+        modifier.clip(shape).then(if (bmp == null) Modifier.background(Brush.linearGradient(listOf(w.a, w.b))) else Modifier.background(Color(0xFF16181D)))
             .border(1.dp, Brush.verticalGradient(listOf(Color(0x40FFFFFF), Color(0x0AFFFFFF))), shape)
             .let { if (onClick != null) it.clickable(role = Role.Button, onClick = onClick) else it },
     ) {
-        Column(Modifier.padding(20.dp).fillMaxWidth().heightIn(min = 150.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(card.org.ifBlank { card.title }, style = androidx.compose.material3.MaterialTheme.typography.titleLarge, color = w.text)
-                Text(card.type, color = w.sub, style = androidx.compose.material3.MaterialTheme.typography.bodyMedium)
+        Box(Modifier.fillMaxWidth().heightIn(min = if (bmp != null) 220.dp else 150.dp)) {
+            if (bmp != null) {
+                Image(bmp, card.title, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+                Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color(0x18000000), Color(0x00000000), Color(0xB8000000)))))
             }
-            Column {
-                if (card.org.isNotBlank()) Text(card.title, color = w.text, style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
-                Text(if (card.hasCode) card.formatLabel else "No code", color = w.sub, style = androidx.compose.material3.MaterialTheme.typography.bodyMedium)
+            Column(Modifier.matchParentSize().padding(20.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(card.org.ifBlank { card.title }, style = androidx.compose.material3.MaterialTheme.typography.titleLarge, color = if (bmp != null) Color.White else w.text)
+                    Text(card.type, color = if (bmp != null) Color(0xE6FFFFFF) else w.sub, style = androidx.compose.material3.MaterialTheme.typography.bodyMedium)
+                }
+                Column {
+                    if (card.org.isNotBlank()) Text(card.title, color = if (bmp != null) Color.White else w.text, style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+                    val sub = when { card.hasCode -> card.formatLabel; card.images.isNotEmpty() -> "${card.images.size} photo${if (card.images.size == 1) "" else "s"}"; else -> "No code" }
+                    Text(sub, color = if (bmp != null) Color(0xDDFFFFFF) else w.sub, style = androidx.compose.material3.MaterialTheme.typography.bodyMedium)
+                }
             }
         }
         if (foot && card.hasCode) CodeFoot(card)
+    }
+}
+
+/** Compact row for list view. */
+@Composable
+fun CardRow(card: Card, imageFile: java.io.File? = null, onClick: () -> Unit) {
+    val w = Stream.Ways[card.style.coerceIn(0, 7)]
+    val bmp = remember(imageFile?.path, card.id) { imageFile?.takeIf { it.exists() }?.let { runCatching { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }.getOrNull() } }
+    Row(
+        Modifier.fillMaxWidth().glass(RoundedCornerShape(20.dp)).clickable(role = Role.Button, onClick = onClick).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(64.dp, 44.dp).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(listOf(w.a, w.b))), Alignment.Center) {
+            if (bmp != null) Image(bmp, card.title, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(card.title.ifBlank { card.org }, style = androidx.compose.material3.MaterialTheme.typography.titleMedium, color = Stream.Text)
+            Text((card.org.takeIf { it.isNotBlank() && it != card.title } ?: card.type) + if (card.hasCode) " · ${card.formatLabel}" else "", style = androidx.compose.material3.MaterialTheme.typography.bodySmall, color = Stream.Muted)
+        }
+        Text("›", color = Stream.Muted, style = androidx.compose.material3.MaterialTheme.typography.titleLarge)
     }
 }
 
