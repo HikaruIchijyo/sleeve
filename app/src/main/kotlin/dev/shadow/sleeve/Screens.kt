@@ -444,7 +444,7 @@ private fun SettingRow(title: String, subtitle: String, trailing: @Composable ()
 private fun SettingsCategoryRow(title: String, subtitle: String, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().glass().clickable(onClick = onClick).padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) { Text(title, style = T.titleMedium); Text(subtitle, style = T.bodySmall) }
-        Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = Stream.Text3)
+        Text("›", color = Stream.Muted, style = T.titleLarge)
     }
 }
 
@@ -465,8 +465,8 @@ fun SettingsHomeScreen(onOpen: (String) -> Unit) {
 @Composable
 private fun SettingsTopBar(title: String, onBack: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        IconBtn(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack)
-        Text(title, style = T.titleLarge, modifier = Modifier.padding(start = 8.dp))
+        RoundBtn("‹", "Back", onClick = onBack)
+        Text(title, style = T.titleLarge, modifier = Modifier.padding(start = 12.dp))
     }
 }
 
@@ -753,12 +753,15 @@ private fun shareCardText(ctx: Context, card: Card) {
 private fun shareCardImage(ctx: Context, store: Store, card: Card) {
     val dir = java.io.File(ctx.cacheDir, "share").apply { mkdirs() }
     val out = java.io.File(dir, "card_${card.id.take(8)}.png")
-    val bmp = when {
+    val bmp: android.graphics.Bitmap? = when {
         card.images.isNotEmpty() -> {
             val f = store.imageFile(card.id, card.images.first())
             BitmapFactory.decodeFile(f.path)
         }
-        card.hasCode -> Barcode.render(card.format, card.value, 1200)
+        card.hasCode -> {
+            val square = card.format in listOf("QR_CODE", "AZTEC", "DATA_MATRIX")
+            Barcode.renderBitmap(card.value, card.format, 1200, if (square) 1200 else 600)
+        }
         else -> null
     }
     if (bmp == null) {
@@ -792,12 +795,15 @@ private fun shareCardPdf(ctx: Context, store: Store, card: Card) {
     if (card.expiry.isNotBlank()) line("Expiry: ${card.expiry}", 14f, false)
     if (card.notes.isNotBlank()) line("Notes: ${card.notes}", 13f, false)
     y += 10f
-    val codeBmp = if (card.hasCode) Barcode.render(card.format, card.value, 900) else null
+    val codeBmp: android.graphics.Bitmap? = if (card.hasCode) {
+        val square = card.format in listOf("QR_CODE", "AZTEC", "DATA_MATRIX")
+        Barcode.renderBitmap(card.value, card.format, 900, if (square) 900 else 450)
+    } else null
     if (codeBmp != null) {
         val maxW = 515f; val ratio = maxW / codeBmp.width.toFloat()
         val h = (codeBmp.height * ratio).coerceAtMost(260f)
         val w = (h / codeBmp.height.toFloat()) * codeBmp.width.toFloat()
-        canvas.drawBitmap(codeBmp, null, android.graphics.RectF(40f, y, 40f + w, y + h), null)
+        canvas.drawBitmap(codeBmp, null as android.graphics.Rect?, android.graphics.RectF(40f, y, 40f + w, y + h), null)
         y += h + 16f
     }
     card.images.take(2).forEach { name ->
@@ -807,7 +813,7 @@ private fun shareCardPdf(ctx: Context, store: Store, card: Card) {
         val scale = minOf(maxW / bmp.width.toFloat(), maxH / bmp.height.toFloat(), 1f)
         val w = bmp.width * scale; val h = bmp.height * scale
         if (y + h > 800f) return@forEach
-        canvas.drawBitmap(bmp, null, android.graphics.RectF(40f, y, 40f + w, y + h), null)
+        canvas.drawBitmap(bmp, null as android.graphics.Rect?, android.graphics.RectF(40f, y, 40f + w, y + h), null)
         y += h + 12f
     }
     doc.finishPage(page)

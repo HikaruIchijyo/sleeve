@@ -26,12 +26,19 @@ object Barcode {
         if (v.isEmpty() || w <= 0 || h <= 0) return null
         val key = "$format|$w|$h|$v"
         cache[key]?.let { return it }
+        val bmp = renderBitmap(v, format, w, h) ?: return null
+        return bmp.asImageBitmap().also { cache[key] = it }
+    }
+
+    fun renderBitmap(value: String, format: String, w: Int, h: Int): Bitmap? {
+        val v = value.trim()
+        if (v.isEmpty() || w <= 0 || h <= 0) return null
         return runCatching {
             val f = BarcodeFormat.valueOf(format)
             val hints = mapOf(EncodeHintType.MARGIN to if (f == BarcodeFormat.QR_CODE) 1 else 10, EncodeHintType.CHARACTER_SET to "UTF-8")
             val m = MultiFormatWriter().encode(v, f, w, h, hints)
             val px = IntArray(m.width * m.height) { if (m.get(it % m.width, it / m.width)) 0xFF000000.toInt() else -1 }
-            Bitmap.createBitmap(px, m.width, m.height, Bitmap.Config.ARGB_8888).asImageBitmap().also { cache[key] = it }
+            Bitmap.createBitmap(px, m.width, m.height, Bitmap.Config.ARGB_8888)
         }.getOrNull()
     }
 
