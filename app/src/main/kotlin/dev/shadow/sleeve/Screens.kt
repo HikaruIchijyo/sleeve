@@ -552,7 +552,7 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                         }
                     } else showPasswordDialog = false
                 } else {
-                    store.setBackupPassword(passwordInput)
+                    store.setBackupPasswordValue(passwordInput)
                     showPasswordDialog = false
                     msg = "Backup password saved"
                 }
@@ -649,14 +649,14 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                     Text("Brightness when opening a card", style = T.titleMedium)
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("off" to "Off", "low" to "Low", "medium" to "Medium", "high" to "High").forEach { (k, label) ->
-                            Chip(label, store.cardBrightness == k) { store.setCardBrightness(k) }
+                            Chip(label, store.cardBrightness == k) { store.setCardBrightnessPref(k) }
                         }
                     }
                     Text("Turn off or lower brightness for night use.", style = T.bodySmall)
                 }
                 Section("Reminders") {
                     SettingRow("Expiry reminders", "Get a local reminder when a card is expiring soon.") {
-                        Switch(store.expiryReminder, { store.setExpiryReminder(it) }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
+                        Switch(store.expiryReminder, { store.setExpiryReminderEnabled(it) }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
                     }
                     Text("Sleeve checks expiry dates on-device and shows a local notification.", style = T.bodySmall)
                 }
@@ -698,7 +698,7 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                 }
                 Section("Import options") {
                     SettingRow("Merge imports", "Keep existing cards and add new ones. Turn off to replace cards with the same ID.") {
-                        Switch(store.importMerge, { store.setImportMerge(it) }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
+                        Switch(store.importMerge, { store.setImportMergeEnabled(it) }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
                     }
                 }
                 Section("Maintenance") {
@@ -714,7 +714,7 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                 }
                 Section("Encryption") {
                     SettingRow("Encrypt backups", "Protect exported/auto backups with a password (AES-256-GCM).") {
-                        Switch(store.backupEncrypted, { store.setBackupEncrypted(it); if (it && store.backupPassword.isBlank()) { passwordDialogMode = "set"; showPasswordDialog = true } }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
+                        Switch(store.backupEncrypted, { store.setBackupEncryptedEnabled(it); if (it && store.backupPassword.isBlank()) { passwordDialogMode = "set"; showPasswordDialog = true } }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
                     }
                     Text(if (store.backupPassword.isBlank()) "No backup password set." else "Backup password is set.", style = T.bodySmall)
                     Pill("Set password", false) { passwordDialogMode = "set"; passwordInput = store.backupPassword; showPasswordDialog = true }

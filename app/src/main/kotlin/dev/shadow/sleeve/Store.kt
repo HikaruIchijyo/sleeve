@@ -88,11 +88,11 @@ class Store(private val ctx: Context) {
     fun setTrueBlackEnabled(v: Boolean) { trueBlack = v; prefs.edit().putBoolean("trueBlack", v).apply() }
     fun setSortOrder(v: String) { sortBy = v; prefs.edit().putString("sortBy", v).apply() }
     fun setViewStylePref(v: String) { viewStyle = v; prefs.edit().putString("viewStyle", v).apply() }
-    fun setImportMerge(v: Boolean) { importMerge = v; prefs.edit().putBoolean("importMerge", v).apply() }
-    fun setBackupEncrypted(v: Boolean) { backupEncrypted = v; prefs.edit().putBoolean("backupEncrypted", v).apply() }
-    fun setBackupPassword(v: String) { backupPassword = v; prefs.edit().putString("backupPassword", v).apply() }
-    fun setCardBrightness(v: String) { cardBrightness = v; prefs.edit().putString("cardBrightness", v).apply() }
-    fun setExpiryReminder(v: Boolean) { expiryReminder = v; prefs.edit().putBoolean("expiryReminder", v).apply() }
+    fun setImportMergeEnabled(v: Boolean) { importMerge = v; prefs.edit().putBoolean("importMerge", v).apply() }
+    fun setBackupEncryptedEnabled(v: Boolean) { backupEncrypted = v; prefs.edit().putBoolean("backupEncrypted", v).apply() }
+    fun setBackupPasswordValue(v: String) { backupPassword = v; prefs.edit().putString("backupPassword", v).apply() }
+    fun setCardBrightnessPref(v: String) { cardBrightness = v; prefs.edit().putString("cardBrightness", v).apply() }
+    fun setExpiryReminderEnabled(v: Boolean) { expiryReminder = v; prefs.edit().putBoolean("expiryReminder", v).apply() }
     fun setAutoBackupEnabled(v: Boolean) { autoBackup = v; prefs.edit().putBoolean("autoBackup", v).apply(); if (v && hasBackupTarget()) backupNow() }
     fun setBackupUri(uri: Uri?) {
         backupUri = uri?.toString().orEmpty()
