@@ -3,6 +3,7 @@
 Offline-first pass and loyalty-card wallet for Android, built with **Kotlin + Jetpack Compose** and a glass **Stream** UI.
 
 - Stacked pass pile, tap to open, full-screen code on white at max brightness
+- Live camera scan auto-detects QR/barcodes (incl. ID cards / PDF417) and autofills the pass; or pick a photo to detect a code
 - QR, Code 128, EAN-13, Code 39, PDF417, Aztec, Data Matrix, UPC-A (ZXing, on-device)
 - Search, favourites, folders, 8 colour ways, live preview in the editor, move up/down
 - JSON backup/restore and Apple Wallet `.pkpass` import (also opens `.pkpass` files shared to the app)
@@ -43,7 +44,7 @@ This app is derived from the **Card Wallet** app in [OSS-DocumentScanner](https:
 - Original work: Copyright (c) 2022 Martin Guillon — MIT License (`LICENSE-original`).
 - Sleeve (this rework): MIT License (`LICENSE`).
 
-Barcode rendering uses [ZXing](https://github.com/zxing/zxing) core (`com.google.zxing:core`, Apache-2.0).
+Barcode rendering/decoding uses [ZXing](https://github.com/zxing/zxing) core (`com.google.zxing:core`, Apache-2.0). Camera uses CameraX.
 
 Fonts: [Figtree](https://fonts.google.com/specimen/Figtree) and [Bricolage Grotesque](https://fonts.google.com/specimen/Bricolage) (SIL Open Font License).
 

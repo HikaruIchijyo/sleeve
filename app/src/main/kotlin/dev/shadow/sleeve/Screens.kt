@@ -155,8 +155,29 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
 @Composable
 fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
     var c by remember { mutableStateOf(initial ?: Card(title = "", org = "")) }
+    var scanning by remember { mutableStateOf(false) }
     val err = Barcode.validate(c.value, c.format)
     val canSave = c.title.isNotBlank() && err.isEmpty()
+    val ctx = LocalContext.current
+    var scanMsg by remember { mutableStateOf("") }
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val hit = runCatching {
+                ctx.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) }
+            }.getOrNull()?.let { bmp -> Barcode.decode(bmp) }
+            if (hit != null) { c = c.copy(value = hit.value, format = hit.format); scanMsg = "Code detected (${hit.format.replace('_',' ')})" }
+            else scanMsg = "No QR or barcode found in that photo."
+        }
+    }
+
+    if (scanning) {
+        ScanScreen(
+            onResult = { hit -> c = c.copy(value = hit.value, format = hit.format); scanMsg = "Code detected (${hit.format.replace('_',' ')})"; scanning = false },
+            onClose = { scanning = false }
+        )
+        return
+    }
+
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).padding(bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Spacer(Modifier.height(4.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
@@ -182,6 +203,12 @@ fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
         Text("Code format", style = T.bodySmall)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Card.FORMATS.forEach { (k, l) -> Chip(l, c.format == k) { c = c.copy(format = k) } } }
         GlassField("Code value", c.value, { c = c.copy(value = it) })
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Scan camera", false) { scanning = true }
+            Pill("From photo", false) { pickPhoto.launch(arrayOf("image/*")) }
+        }
+        Text("Scan a QR/barcode or pick a photo of the card (including ID cards) to autofill the code.", style = T.bodySmall)
+        if (scanMsg.isNotEmpty()) Text(scanMsg, color = if (scanMsg.startsWith("Code detected")) Stream.Lime else Stream.Coral, style = T.bodySmall)
         if (err.isNotEmpty()) Text(err, color = Stream.Coral, style = T.bodySmall)
         if (store.folders.isNotEmpty()) {
             Text("Folder", style = T.bodySmall)
