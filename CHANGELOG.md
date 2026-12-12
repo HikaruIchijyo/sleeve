@@ -2,6 +2,11 @@
 
 All notable changes to Sleeve are documented here.
 
+## 0.1.9 (pre-release)
+
+### Changed
+- Updated launcher icon assets (foreground/background) and refreshed monochrome themed icon.
+
 ## 0.1.8 (pre-release)
 
 ### Fixed

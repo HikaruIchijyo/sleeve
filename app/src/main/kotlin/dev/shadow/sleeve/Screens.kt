@@ -750,7 +750,7 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
             else -> {
                 Section("Sleeve") {
                     Text("Sleeve", style = T.titleLarge)
-                    Text("Version 0.1.8", style = T.bodyMedium)
+                    Text("Version 0.1.9", style = T.bodyMedium)
                     Text("A modern card wallet for passes, loyalty cards, tickets and IDs. Your data stays on this device.", style = T.bodySmall)
                 }
                 Section("Credits") {
