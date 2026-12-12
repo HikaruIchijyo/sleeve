@@ -50,8 +50,6 @@ fun PhotoViewer(
     val img = remember(rotated) { rotated?.asImageBitmap() }
     val changed = edit || rot % 360 != 0
 
-    BackHandler { onClose() }
-
     Box(
         Modifier.fillMaxSize().background(Color.Black)
             .onSizeChanged { boxSize = it }
@@ -87,7 +85,7 @@ fun PhotoViewer(
                     RoundBtn("↻", "Rotate", tint = Color.White) { rot = (rot + 90) % 360; scale = 1f; offsetX = 0f; offsetY = 0f }
                     if (changed) {
                         Pill("Save") {
-                            val out = if (edit || scale > 1f || offsetX != 0f || offsetY != 0f) cropVisible(rotated, boxSize, scale, offsetX, offsetY) ?: rotated else rotated
+                            val out = cropVisible(rotated, boxSize, scale, offsetX, offsetY) ?: rotated
                             onSave(out)
                             edit = false
                         }
