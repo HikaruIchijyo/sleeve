@@ -178,9 +178,9 @@ class Store(private val ctx: Context) {
 
     fun setReducedMotionEnabled(v: Boolean) { reducedMotion = v; prefs.edit().putBoolean("reducedMotion", v).apply() }
     fun setIncludeSecretsInBackupEnabled(v: Boolean) { includeSecretsInBackup = v; prefs.edit().putBoolean("includeSecretsInBackup", v).apply() }
-    fun setLockEnabled(v: Boolean) { lockEnabled = v; prefs.edit().putBoolean("lockEnabled", v).apply() }
-    fun setAutoLockMinutes(v: Int) { autoLockMinutes = v.coerceIn(0, 120); prefs.edit().putInt("autoLockMinutes", autoLockMinutes).apply() }
-    fun setLowBalanceThreshold(v: Double) { lowBalanceThreshold = v.coerceAtLeast(0.0); prefs.edit().putString("lowBalanceThreshold", lowBalanceThreshold.toString()).apply() }
+    fun setAppLockEnabled(v: Boolean) { lockEnabled = v; prefs.edit().putBoolean("lockEnabled", v).apply() }
+    fun setAutoLockTimeout(v: Int) { autoLockMinutes = v.coerceIn(0, 120); prefs.edit().putInt("autoLockMinutes", autoLockMinutes).apply() }
+    fun setLowBalancePref(v: Double) { lowBalanceThreshold = v.coerceAtLeast(0.0); prefs.edit().putString("lowBalanceThreshold", lowBalanceThreshold.toString()).apply() }
 
     // ---- PIN / app lock ----------------------------------------------------
 

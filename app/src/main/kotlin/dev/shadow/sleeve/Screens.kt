@@ -1399,7 +1399,7 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                 Section("App lock") {
                     SettingRow("Lock Sleeve", "Ask for your PIN or device lock when opening the app.") {
                         Switch(store.lockEnabled, { on ->
-                            store.setLockEnabled(on)
+                            store.setAppLockEnabled(on)
                             if (on && !store.hasPin()) { pinNew = ""; pinErr = ""; pinEdit = true }
                         }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
                     }
@@ -1407,7 +1407,7 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                         Text("Auto-lock after", style = T.titleMedium)
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(0 to "Immediately", 1 to "1 min", 5 to "5 min", 15 to "15 min", 30 to "30 min").forEach { (m, label) ->
-                                Chip(label, store.autoLockMinutes == m) { store.setAutoLockMinutes(m) }
+                                Chip(label, store.autoLockMinutes == m) { store.setAutoLockTimeout(m) }
                             }
                         }
                         Text("Time away before Sleeve asks again.", style = T.bodySmall)
@@ -1415,7 +1415,7 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                     SettingRow(if (store.hasPin()) "Change PIN" else "Set a PIN", "A 4–12 digit PIN used by the app lock and locked cards.") {
                         Pill(if (store.hasPin()) "Change" else "Set", false) { pinNew = ""; pinErr = ""; pinEdit = true }
                     }
-                    if (store.hasPin()) Pill("Remove PIN", false) { store.setPin(""); store.setLockEnabled(false); msg = "PIN removed and app lock turned off" }
+                    if (store.hasPin()) Pill("Remove PIN", false) { store.setPin(""); store.setAppLockEnabled(false); msg = "PIN removed and app lock turned off" }
                 }
                 Section("Vault summary") {
                     Text("${store.lockedCardCount()} locked card(s)", style = T.bodyMedium)
@@ -1443,7 +1443,7 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                         }
                     },
                     confirmButton = { TextButton({
-                        if (pinNew.length >= 4) { store.setPin(pinNew); store.setLockEnabled(true); pinEdit = false; pinNew = ""; msg = "PIN saved" }
+                        if (pinNew.length >= 4) { store.setPin(pinNew); store.setAppLockEnabled(true); pinEdit = false; pinNew = ""; msg = "PIN saved" }
                         else pinErr = "Use at least 4 digits."
                     }) { Text("Save", color = Stream.Lime) } },
                     dismissButton = { TextButton({ pinEdit = false }) { Text("Cancel", color = Stream.Muted) } },
