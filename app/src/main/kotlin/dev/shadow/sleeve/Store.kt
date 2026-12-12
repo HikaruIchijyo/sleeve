@@ -323,6 +323,13 @@ class Store(private val ctx: Context) {
         true
     }.getOrDefault(false)
 
+    fun decodeImageCode(cardId: String, name: String): Barcode.Scanned? = runCatching {
+        val f = imageFile(cardId, name)
+        if (!f.exists()) return null
+        val bmp = android.graphics.BitmapFactory.decodeFile(f.path) ?: return null
+        try { Barcode.decode(bmp) } finally { bmp.recycle() }
+    }.getOrNull()
+
     private fun scaleBitmap(src: Bitmap, max: Int): Bitmap {
         val w = src.width; val h = src.height; val m = maxOf(w, h)
         if (m <= max) return src

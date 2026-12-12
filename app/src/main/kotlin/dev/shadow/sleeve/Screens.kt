@@ -213,10 +213,15 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
                         }
                     }
                 }
+                if (card.hasCode) {
+                    Text("Code from card", style = T.bodySmall)
+                    Box(Modifier.clip(RoundedCornerShape(18.dp)).clickable { big = true }) { CodeFoot(card) }
+                    Text(card.value, style = T.bodySmall)
+                }
             }
         }
 
-        if (card.hasCode) {
+        if (card.hasCode && card.images.isEmpty()) {
             Spacer(Modifier.height(16.dp))
             Column(Modifier.fillMaxWidth().glass().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -246,6 +251,11 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
                 actionMsg = "Number copied"
             }
             Pill("Share", false) { showShare = true }
+            if (card.images.isNotEmpty() && !card.hasCode) Pill("Detect code", false) {
+                val scanned = card.images.firstNotNullOfOrNull { store.decodeImageCode(card.id, it) }
+                if (scanned != null) { store.upsert(card.copy(value = scanned.value, format = scanned.format)); actionMsg = "Code detected (${scanned.format.replace('_',' ')})." }
+                else actionMsg = "No QR/barcode found in photos."
+            }
             Pill("Duplicate", false) { store.duplicate(card); onBack() }
             Pill("Move up", false) { actionMsg = if (store.move(card.id, -1)) "Moved up" else "Already at top" }
             Pill("Move down", false) { actionMsg = if (store.move(card.id, 1)) "Moved down" else "Already at bottom" }
@@ -313,12 +323,24 @@ fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
     }
     val addPhotos = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         val added = uris.mapNotNull { uri -> store.addImageFromUri(c.id, uri) }
-        if (added.isNotEmpty()) { c = c.copy(images = c.images + added); imgMsg = "Added ${added.size} photo(s)." }
+        if (added.isNotEmpty()) {
+            var next = c.copy(images = c.images + added)
+            val scanned = if (next.value.isBlank()) added.firstNotNullOfOrNull { store.decodeImageCode(c.id, it) } else null
+            if (scanned != null) next = next.copy(value = scanned.value, format = scanned.format)
+            c = next
+            imgMsg = if (scanned != null) "Added ${added.size} photo(s) and detected a code (${scanned.format.replace('_',' ')})." else "Added ${added.size} photo(s)."
+        }
     }
     val addPdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val added = store.importPdf(c.id, uri)
-            if (added.isNotEmpty()) { c = c.copy(images = c.images + added); imgMsg = "Imported ${added.size} page(s) from PDF." }
+            if (added.isNotEmpty()) {
+                var next = c.copy(images = c.images + added)
+                val scanned = if (next.value.isBlank()) added.firstNotNullOfOrNull { store.decodeImageCode(c.id, it) } else null
+                if (scanned != null) next = next.copy(value = scanned.value, format = scanned.format)
+                c = next
+                imgMsg = if (scanned != null) "Imported ${added.size} page(s) and detected a code (${scanned.format.replace('_',' ')})." else "Imported ${added.size} page(s) from PDF."
+            }
             else imgMsg = "Couldn't read that PDF."
         }
     }
@@ -396,13 +418,19 @@ fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
                     val dir = java.io.File(ctx.filesDir, "cards/${c.id}").apply { mkdirs() }
                     val name = "cam_${System.currentTimeMillis()}.jpg"
                     val saved = runCatching { java.io.FileOutputStream(java.io.File(dir, name)).use { cropped.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }; true }.getOrDefault(false)
+                    if (saved) {
+                        var next = c.copy(images = c.images + name)
+                        val scanned = if (next.value.isBlank()) runCatching { Barcode.decode(cropped) }.getOrNull() else null
+                        if (scanned != null) next = next.copy(value = scanned.value, format = scanned.format)
+                        c = next
+                        imgMsg = if (scanned != null) "Photo saved and code detected (${scanned.format.replace('_',' ')})." else "Photo saved."
+                    } else imgMsg = "Couldn't save that photo"
                     if (cropped !== bmp) runCatching { cropped.recycle() }
                     runCatching { bmp.recycle() }
-                    if (saved) c = c.copy(images = c.images + name) else imgMsg = "Couldn't save that photo"
                 } else imgMsg = "Couldn't read that photo"
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("Camera", false) {
                 val dir = java.io.File(ctx.cacheDir, "camera").apply { mkdirs() }
                 val f = java.io.File(dir, "capture_${System.currentTimeMillis()}.jpg")
@@ -412,6 +440,11 @@ fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
             }
             Pill("Add photos", false) { addPhotos.launch(arrayOf("image/*")) }
             Pill("Import PDF", false) { addPdf.launch(arrayOf("application/pdf")) }
+            if (c.images.isNotEmpty()) Pill("Detect code", false) {
+                val scanned = c.images.firstNotNullOfOrNull { store.decodeImageCode(c.id, it) }
+                if (scanned != null) { c = c.copy(value = scanned.value, format = scanned.format); imgMsg = "Code detected (${scanned.format.replace('_',' ')})." }
+                else imgMsg = "No QR/barcode found in photos."
+            }
         }
         if (c.images.isNotEmpty()) {
             Text("Tap photo to view/crop. Use arrows to reorder (front/back).", style = T.bodySmall)
@@ -785,7 +818,7 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
             else -> {
                 Section("Sleeve") {
                     Text("Sleeve", style = T.titleLarge)
-                    Text("Version 0.1.13", style = T.bodyMedium)
+                    Text("Version 0.1.14", style = T.bodyMedium)
                     Text("A modern card wallet for passes, loyalty cards, tickets and IDs. Your data stays on this device.", style = T.bodySmall)
                 }
                 Section("Credits") {

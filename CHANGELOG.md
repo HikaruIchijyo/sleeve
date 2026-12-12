@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.14
+
+- Auto-detect QR/barcode from added photos, camera captures, and imported PDFs.
+- Added "Detect code" action for existing photo cards (detail/editor).
+- Show detected code/QR alongside card photos in details.
+
 ## v0.1.13
 
 - Encrypted backups are now enabled by default (AES-256-GCM), even without a password.
