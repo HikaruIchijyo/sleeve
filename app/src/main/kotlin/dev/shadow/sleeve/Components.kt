@@ -92,7 +92,6 @@ fun PassCard(card: Card, modifier: Modifier = Modifier, foot: Boolean = false, i
 }
 
 /** Compact row for list view. */
-@Composable
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CardRow(card: Card, imageFile: java.io.File? = null, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
