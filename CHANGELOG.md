@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.1.17
+
+- **Code detection fixed (false 1D reads):** QR/Aztec/DataMatrix/PDF417 are detected first; 1D formats are used only as fallback with sanity checks, preventing noisy false barcodes from replacing a real QR.
+- **Multi-code detection:** scanning/import now reports how many codes were found. One code auto-fills; multiple codes show a picker to select one or keep all. Re-detect works even when a code already exists.
+- **Crop & retry:** photo viewer/editor crop/save re-runs detection on the cropped image; when no code is found, the app keeps the image and prompts to crop tighter or enter manually.
+- **Manual code kept optional:** manual code/value remains available for printed numbers under a QR when detection fails.
+- **Duplicate cleanup improved:** duplicates are split into exact card duplicates (same code format+value), possible duplicates (review only), and exact duplicate images (size + SHA-256 hash). Auto-merge/remove applies only to exact duplicates.
+- **Backup settings layout:** auto-backup buttons aligned as Folder/File/Backup now for a cleaner row layout.
+- **Card codes model:** cards can store multiple detected codes (with backward-compatible import/export).
+
 ## v0.1.16
 
 - Simplified add/edit flow: one Camera / Photo / PDF row; images auto-save and auto-detect QR/barcodes.

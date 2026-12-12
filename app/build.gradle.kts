@@ -9,7 +9,7 @@ android {
     defaultConfig {
         applicationId = "dev.shadow.sleeve"
         minSdk = 26; targetSdk = 35
-        versionCode = 16; versionName = "0.1.16"
+        versionCode = 17; versionName = "0.1.17"
     }
     buildTypes { release { isMinifyEnabled = true; isShrinkResources = true
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")) } }

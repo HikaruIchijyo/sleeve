@@ -116,10 +116,12 @@ fun CardRow(card: Card, imageFile: java.io.File? = null, onLongClick: (() -> Uni
 /** Codes always sit on white with a quiet zone. */
 @Composable
 fun CodeFoot(card: Card, modifier: Modifier = Modifier) {
-    val sq = card.format == "QR_CODE" || card.format == "AZTEC" || card.format == "DATA_MATRIX"
+    val format = card.displayFormat
+    val value = card.displayValue
+    val sq = format == "QR_CODE" || format == "AZTEC" || format == "DATA_MATRIX"
     val d = LocalDensity.current
     val wPx = with(d) { 320.dp.roundToPx() }; val hPx = with(d) { (if (sq) 320 else 130).dp.roundToPx() }
-    val img = remember(card.value, card.format) { Barcode.render(card.value, card.format, wPx, hPx) }
+    val img = remember(value, format) { Barcode.render(value, format, wPx, hPx) }
     Box(modifier.fillMaxWidth().background(Color.White).padding(16.dp), Alignment.Center) {
         if (img != null) Image(img, "${card.formatLabel} code for ${card.title}", Modifier.height(if (sq) 220.dp else 110.dp).fillMaxWidth(), contentScale = ContentScale.Fit)
         else Text("This code can't be drawn", color = Color.Black, textAlign = TextAlign.Center)

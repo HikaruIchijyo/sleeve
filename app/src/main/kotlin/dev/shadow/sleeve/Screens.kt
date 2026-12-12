@@ -28,6 +28,8 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.*
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -164,24 +166,75 @@ fun WalletScreen(store: Store, onOpen: (Card) -> Unit) {
     }
 }
 
+
+private data class CodePickState(val title: String, val found: List<Barcode.Scanned>, val onPick: (Barcode.Scanned) -> Unit, val onKeepAll: (() -> Unit)? = null, val onCancel: () -> Unit)
+
+@Composable
+private fun CodePickDialog(state: CodePickState) {
+    AlertDialog(
+        onDismissRequest = state.onCancel,
+        containerColor = Color(0xFF1B1E24),
+        title = { Text(state.title, style = T.titleLarge) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Found ${state.found.size} codes. Select one, keep all, or cancel.", style = T.bodySmall)
+                state.found.forEach { s ->
+                    Column(Modifier.fillMaxWidth().glass().clickable { state.onPick(s) }.padding(12.dp)) {
+                        Text(s.format.replace('_', ' '), style = T.labelLarge, color = Stream.Lime)
+                        Text(s.value, style = T.bodySmall)
+                    }
+                }
+            }
+        },
+        confirmButton = { if (state.onKeepAll != null) TextButton({ state.onKeepAll.invoke() }) { Text("Keep all", color = Stream.Lime) } },
+        dismissButton = { TextButton(state.onCancel) { Text("Cancel", color = Stream.Muted) } }
+    )
+}
+
+private fun applyScans(current: Card, found: List<Barcode.Scanned>, keepAll: Boolean = false, pick: Barcode.Scanned? = null): Pair<Card, String> {
+    val entries = found.map { CodeEntry(it.format, it.value) }.distinctBy { it.format + "|" + it.value }
+    if (entries.isEmpty()) return current to "No QR/barcode found."
+    if (keepAll && entries.size > 1) return current.addCodes(entries) to "Added ${entries.size} codes."
+    val chosen = pick?.let { CodeEntry(it.format, it.value) } ?: entries.first()
+    val next = if (keepAll) current.addCodes(entries).withPrimaryCode(chosen) else current.withPrimaryCode(chosen)
+    return next to if (entries.size == 1) "Code detected (${chosen.label()})." else "Selected ${chosen.label()} code."
+}
 @Composable
 fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Unit) {
     val ctx = LocalContext.current; val view = LocalView.current
+    val scope = rememberCoroutineScope()
     var big by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var viewPhoto by remember { mutableStateOf<String?>(null) }
     var photoVer by remember { mutableIntStateOf(0) }
     var actionMsg by remember { mutableStateOf("") }
-    LaunchedEffect(card.id, card.images.size, card.value) {
-        if (card.value.isBlank() && card.images.isNotEmpty()) {
-            val scanned = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                card.images.firstNotNullOfOrNull { store.decodeImageCode(card.id, it) }
+    var codePick by remember { mutableStateOf<CodePickState?>(null) }
+    var scanBusy by remember { mutableStateOf(false) }
+
+    fun runDetect(force: Boolean = false) {
+        if (card.images.isEmpty() || scanBusy) return
+        scanBusy = true
+        scope.launch {
+            val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                card.images.flatMap { store.decodeImageCodes(card.id, it) }.distinctBy { it.format + "|" + it.value }
             }
-            if (scanned != null) {
-                store.upsert(card.copy(value = scanned.value, format = scanned.format))
-                actionMsg = "Code detected from photo (${scanned.format.replace('_',' ')})."
+            scanBusy = false
+            when {
+                found.isEmpty() -> actionMsg = "No QR/barcode found. Open a photo and crop to the code area, or enter it manually."
+                found.size == 1 -> { val r = applyScans(card, found); store.upsert(r.first); actionMsg = r.second }
+                else -> codePick = CodePickState(
+                    title = "${found.size} codes detected",
+                    found = found,
+                    onPick = { s -> val r = applyScans(card, found, pick = s); store.upsert(r.first); actionMsg = r.second; codePick = null },
+                    onKeepAll = { val r = applyScans(card, found, keepAll = true); store.upsert(r.first); actionMsg = r.second; codePick = null },
+                    onCancel = { codePick = null }
+                )
             }
         }
+    }
+
+    LaunchedEffect(card.id, card.images.size, card.value) {
+        if (card.value.isBlank() && card.images.isNotEmpty()) runDetect(force = false)
     }
     // Optional brightness boost + keep-awake while a card is on screen.
     DisposableEffect(store.cardBrightness) {
@@ -225,9 +278,24 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
                     }
                 }
                 if (card.hasCode) {
-                    Text("Code from card", style = T.bodySmall)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Code from card", style = T.bodySmall)
+                        Text("${card.allCodes.size} code${if (card.allCodes.size == 1) "" else "s"}", style = T.bodySmall, color = Stream.Lime)
+                    }
                     Box(Modifier.clip(RoundedCornerShape(18.dp)).clickable { big = true }) { CodeFoot(card) }
                     Text(card.value, style = T.bodySmall)
+                    if (card.allCodes.size > 1) {
+                        Text("All detected codes (tap to make primary)", style = T.bodySmall)
+                        card.allCodes.forEach { entry ->
+                            val selected = entry.value == card.displayValue && entry.format == card.displayFormat
+                            Column(Modifier.fillMaxWidth().glass().clickable { store.upsert(card.withPrimaryCode(entry)); actionMsg = "Primary code: ${entry.label()}" }.padding(10.dp)) {
+                                Text((if (selected) "• " else "") + entry.label(), style = T.labelLarge, color = if (selected) Stream.Lime else Stream.Text)
+                                Text(entry.value, style = T.bodySmall)
+                            }
+                        }
+                    }
+                } else {
+                    Text("No code detected (image saved).", style = T.bodySmall, color = Stream.Muted)
                 }
             }
         }
@@ -241,6 +309,15 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
                 }
                 Box(Modifier.clip(RoundedCornerShape(18.dp)).clickable { big = true }) { CodeFoot(card) }
                 Text(card.value, style = T.bodyMedium)
+                if (card.allCodes.size > 1) {
+                    card.allCodes.forEach { entry ->
+                        val selected = entry.value == card.displayValue && entry.format == card.displayFormat
+                        Row(Modifier.fillMaxWidth().glass().clickable { store.upsert(card.withPrimaryCode(entry)) }.padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(entry.label(), color = if (selected) Stream.Lime else Stream.Text, style = T.bodySmall)
+                            Text(entry.value.take(28), style = T.bodySmall)
+                        }
+                    }
+                }
                 Text("Tap the code to show it full screen for scanning.", style = T.bodySmall)
             }
         }
@@ -257,15 +334,11 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("Edit", onClick = onEdit)
             if (card.hasCode) Pill("Copy number", false) {
-                (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("code", card.value))
+                (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("code", card.displayValue))
                 actionMsg = "Number copied"
             }
             Pill("Share", false) { showShare = true }
-            if (card.images.isNotEmpty() && !card.hasCode) Pill("Detect code", false) {
-                val scanned = card.images.firstNotNullOfOrNull { store.decodeImageCode(card.id, it) }
-                if (scanned != null) { store.upsert(card.copy(value = scanned.value, format = scanned.format)); actionMsg = "Code detected (${scanned.format.replace('_',' ')})." }
-                else actionMsg = "No QR/barcode found in photos."
-            }
+            if (card.images.isNotEmpty()) Pill(if (scanBusy) "Detecting..." else "Re-detect code", false) { runDetect(force = true) }
             Pill("Duplicate", false) { store.duplicate(card); onBack() }
             Pill("Move up", false) { actionMsg = if (store.move(card.id, -1)) "Moved up" else "Already at top" }
             Pill("Move down", false) { actionMsg = if (store.move(card.id, 1)) "Moved down" else "Already at bottom" }
@@ -286,6 +359,8 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
             dismissButton = { TextButton({ showShare = false }) { Text("Cancel", color = Stream.Muted) } }
         )
     }
+    val pick = codePick
+    if (pick != null) CodePickDialog(pick)
     val photoName = viewPhoto
     if (photoName != null) {
         val f = store.imageFile(card.id, photoName)
@@ -293,7 +368,20 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
             file = f,
             canEdit = true,
             onClose = { viewPhoto = null },
-            onSave = { bmp -> store.replaceImage(card.id, photoName, bmp); photoVer++; viewPhoto = null }
+            onSave = { bmp ->
+                store.replaceImage(card.id, photoName, bmp); photoVer++; viewPhoto = null
+                // re-detect after crop/save from viewer
+                val found = store.decodeImageCodes(card.id, photoName)
+                if (found.isEmpty()) actionMsg = "No code detected in cropped photo. Try cropping tighter or enter manually."
+                else if (found.size == 1) { val r = applyScans(card, found); store.upsert(r.first); actionMsg = r.second }
+                else codePick = CodePickState(
+                    title = "${found.size} codes detected",
+                    found = found,
+                    onPick = { s -> val r = applyScans(card, found, pick = s); store.upsert(r.first); actionMsg = r.second; codePick = null },
+                    onKeepAll = { val r = applyScans(card, found, keepAll = true); store.upsert(r.first); actionMsg = r.second; codePick = null },
+                    onCancel = { codePick = null }
+                )
+            }
         )
     }
     if (big) Box(Modifier.fillMaxSize().background(Color.White).clickable { big = false }, Alignment.Center) {
@@ -323,40 +411,64 @@ fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
     var showManualCode by remember { mutableStateOf(c.value.isNotBlank()) }
     var pendingCrop by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
 
-    LaunchedEffect(c.id, c.images.size, c.value) {
-        if (c.value.isBlank() && c.images.isNotEmpty()) {
-            val scanned = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                c.images.firstNotNullOfOrNull { store.decodeImageCode(c.id, it) }
-            }
-            if (scanned != null) {
-                c = c.copy(value = scanned.value, format = scanned.format)
-                imgMsg = "Code detected from photo (${scanned.format.replace('_',' ')})."
-            }
+    var codePick by remember { mutableStateOf<CodePickState?>(null) }
+    var scanBusy by remember { mutableStateOf(false) }
+
+    val scope = rememberCoroutineScope()
+
+    fun applyFound(found: List<Barcode.Scanned>, sourceLabel: String) {
+        when {
+            found.isEmpty() -> imgMsg = "No code detected (image saved). Crop the code area or enter manually."
+            found.size == 1 -> { val r = applyScans(c, found); c = r.first; imgMsg = r.second }
+            else -> codePick = CodePickState(
+                title = "${found.size} codes detected",
+                found = found,
+                onPick = { s -> val r = applyScans(c, found, pick = s); c = r.first; imgMsg = r.second; codePick = null },
+                onKeepAll = { val r = applyScans(c, found, keepAll = true); c = r.first; imgMsg = r.second; codePick = null },
+                onCancel = { codePick = null; imgMsg = "Code selection canceled. You can crop & retry or enter manually." }
+            )
         }
+    }
+
+    fun detectFromCurrentImages(force: Boolean = false) {
+        if (c.images.isEmpty() || scanBusy) return
+        scanBusy = true
+        scope.launch {
+            val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                c.images.flatMap { store.decodeImageCodes(c.id, it) }.distinctBy { it.format + "|" + it.value }
+            }
+            scanBusy = false
+            applyFound(found, "photos")
+        }
+    }
+
+    LaunchedEffect(c.id, c.images.size, c.value) {
+        if (c.value.isBlank() && c.images.isNotEmpty()) detectFromCurrentImages(force = false)
     }
 
     val addPhotos = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         val added = uris.mapNotNull { uri -> store.addImageFromUri(c.id, uri) }
         if (added.isNotEmpty()) {
-            var next = c.copy(images = c.images + added)
-            val scanned = if (next.value.isBlank()) added.firstNotNullOfOrNull { store.decodeImageCode(c.id, it) } else null
-            if (scanned != null) next = next.copy(value = scanned.value, format = scanned.format)
-            c = next
-            imgMsg = if (scanned != null) "Added ${added.size} photo(s) and detected a code (${scanned.format.replace('_',' ')})." else "Added ${added.size} photo(s). No code detected."
+            c = c.copy(images = c.images + added)
+            val found = added.flatMap { store.decodeImageCodes(c.id, it) }.distinctBy { it.format + "|" + it.value }
+            if (found.isEmpty()) imgMsg = "Added ${added.size} photo(s). No code detected (image saved). Crop the code area or enter manually."
+            else applyFound(found, "photos")
         }
     }
     val addPdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val added = store.importPdf(c.id, uri)
             if (added.isNotEmpty()) {
-                var next = c.copy(images = c.images + added)
-                val scanned = if (next.value.isBlank()) added.firstNotNullOfOrNull { store.decodeImageCode(c.id, it) } else null
-                if (scanned != null) next = next.copy(value = scanned.value, format = scanned.format)
-                c = next
-                imgMsg = if (scanned != null) "Imported ${added.size} page(s) and detected a code (${scanned.format.replace('_',' ')})." else "Imported ${added.size} page(s). No code detected."
+                c = c.copy(images = c.images + added)
+                val found = added.flatMap { store.decodeImageCodes(c.id, it) }.distinctBy { it.format + "|" + it.value }
+                if (found.isEmpty()) imgMsg = "Imported ${added.size} page(s). No code detected (image saved). Crop the code area or enter manually."
+                else applyFound(found, "PDF")
             } else imgMsg = "Couldn't read that PDF."
         }
     }
+
+    val pick = codePick
+    if (pick != null) { CodePickDialog(pick); /* keep editor visible behind */ }
 
     val photoName = viewPhoto
     if (photoName != null) {
@@ -366,7 +478,12 @@ fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
             file = f,
             canEdit = true,
             onClose = { viewPhoto = null },
-            onSave = { bmp -> store.replaceImage(c.id, photoName, bmp); photoVer++; viewPhoto = null }
+            onSave = { bmp ->
+                store.replaceImage(c.id, photoName, bmp); photoVer++; viewPhoto = null
+                val found = store.decodeImageCodes(c.id, photoName)
+                if (found.isEmpty()) imgMsg = "No code detected in cropped photo. Try cropping tighter or enter manually."
+                else applyFound(found, "cropped photo")
+            }
         )
         return
     }
@@ -385,11 +502,10 @@ fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
                 val name = "cam_${System.currentTimeMillis()}.jpg"
                 val saved = runCatching { java.io.FileOutputStream(java.io.File(dir, name)).use { out.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }; true }.getOrDefault(false)
                 if (saved) {
-                    var next = c.copy(images = c.images + name)
-                    val scanned = if (next.value.isBlank()) runCatching { Barcode.decode(out) }.getOrNull() else null
-                    if (scanned != null) next = next.copy(value = scanned.value, format = scanned.format)
-                    c = next
-                    imgMsg = if (scanned != null) "Photo saved and code detected (${scanned.format.replace('_',' ')})." else "Photo saved. No code detected."
+                    c = c.copy(images = c.images + name)
+                    val found = runCatching { Barcode.decodeAll(out) }.getOrDefault(emptyList())
+                    if (found.isEmpty()) imgMsg = "Photo saved. No code detected (image saved). Crop the code area or enter manually."
+                    else applyFound(found, "camera")
                 } else imgMsg = "Couldn't save that photo"
                 runCatching { if (out !== cropBmp) out.recycle() }
                 runCatching { cropBmp.recycle() }
@@ -474,11 +590,8 @@ fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
             }
             Pill("Photo", false) { addPhotos.launch(arrayOf("image/*")) }
             Pill("PDF", false) { addPdf.launch(arrayOf("application/pdf")) }
-            if (c.images.isNotEmpty()) Pill("Detect code", false) {
-                val scanned = c.images.firstNotNullOfOrNull { store.decodeImageCode(c.id, it) }
-                if (scanned != null) { c = c.copy(value = scanned.value, format = scanned.format); imgMsg = "Code detected (${scanned.format.replace('_',' ')})." }
-                else imgMsg = "No QR/barcode found in photos."
-            }
+            if (c.images.isNotEmpty()) Pill(if (scanBusy) "Detecting..." else "Re-detect code", false) { detectFromCurrentImages(force = true) }
+            if (c.images.isNotEmpty()) Pill("Enter manually", false) { showManualCode = true }
         }
         if (c.images.isNotEmpty()) {
             Text("Tap photo to view/crop. Use arrows to reorder (front/back).", style = T.bodySmall)
@@ -505,7 +618,17 @@ fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
                 }
             }
         }
-        if (imgMsg.isNotEmpty()) Text(imgMsg, color = if (imgMsg.contains("No code") || imgMsg.contains("Couldn't")) Stream.Muted else Stream.Lime, style = T.bodySmall)
+        if (imgMsg.isNotEmpty()) Text(imgMsg, color = if (imgMsg.contains("No code") || imgMsg.contains("Couldn't") || imgMsg.contains("canceled")) Stream.Muted else Stream.Lime, style = T.bodySmall)
+        if (c.allCodes.isNotEmpty()) {
+            Text("Detected codes", style = T.bodySmall)
+            c.allCodes.forEach { entry ->
+                val selected = entry.value == c.displayValue && entry.format == c.displayFormat
+                Row(Modifier.fillMaxWidth().glass().clickable { c = c.withPrimaryCode(entry) }.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Text(entry.label(), color = if (selected) Stream.Lime else Stream.Text, style = T.labelLarge); Text(entry.value, style = T.bodySmall) }
+                    if (selected) Text("Primary", color = Stream.Lime, style = T.bodySmall)
+                }
+            }
+        }
 
         // Manual code (optional, hidden by default)
         Row(Modifier.fillMaxWidth().glass().clickable { showManualCode = !showManualCode }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -792,14 +915,17 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                     }
                     Text(loc, style = T.bodySmall)
                     Text("Last backup: ${store.lastBackupText()}", style = T.bodySmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Pill("Choose folder", false) { pickAutoBackupFolder.launch(null) }; Pill("Choose file", false) { pickAutoBackupFile.launch("sleeve-backup.zip") } }
-                    Pill("Back up now", false) { msg = if (store.backupNow()) "Backup saved" else "Choose a backup folder or file first" }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Pill("Folder", false, Modifier.weight(1f)) { pickAutoBackupFolder.launch(null) }
+                        Pill("File", false, Modifier.weight(1f)) { pickAutoBackupFile.launch("sleeve-backup.zip") }
+                        Pill("Backup now", false, Modifier.weight(1f)) { msg = if (store.backupNow()) "Backup saved" else "Choose a backup folder or file first" }
+                    }
                 }
                 Section("Manual backup") {
                     Text("Export or import a Sleeve backup (includes card images). Encrypted by default. You can also import old JSON/ZIP backups, .pkpass files, and OSS Card Wallet backups.", style = T.bodySmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Pill("Export") { export.launch(if (store.backupEncrypted) "sleeve-backup-encrypted.zip" else "sleeve-backup.zip") }
-                        Pill("Import", false) { import.launch(arrayOf("*/*")) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Pill("Export", false, Modifier.weight(1f)) { export.launch(if (store.backupEncrypted) "sleeve-backup-encrypted.zip" else "sleeve-backup.zip") }
+                        Pill("Import", false, Modifier.weight(1f)) { import.launch(arrayOf("*/*")) }
                     }
                 }
                 Section("Import options") {
@@ -826,8 +952,10 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                             title = { Text("Duplicate cleanup", style = T.titleLarge) },
                             text = {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text("Found ${r.cardGroups.size} duplicate card group(s) and ${r.imageGroups.size} duplicate image group(s).", style = T.bodyMedium)
-                                    val lines = (r.cardGroups.take(3).map { "Cards: " + it.joinToString { c -> c.title } } + r.imageGroups.take(3).map { "Images: " + it.joinToString { (c, n) -> "${c.title}/$n" } })
+                                    Text("Exact card duplicates: ${r.exactCardGroups.size} group(s).", style = T.bodyMedium)
+                                    Text("Possible duplicates (review only): ${r.possibleCardGroups.size} group(s).", style = T.bodySmall, color = Stream.Muted)
+                                    Text("Duplicate images: ${r.imageGroups.size} group(s).", style = T.bodySmall, color = Stream.Muted)
+                                    val lines = (r.exactCardGroups.take(2).map { "Exact: " + it.joinToString { c -> c.title } } + r.possibleCardGroups.take(2).map { "Possible: " + it.joinToString { c -> c.title } } + r.imageGroups.take(2).map { "Images: " + it.joinToString { (c, n) -> "${c.title}/$n" } })
                                     if (lines.isNotEmpty()) Text(lines.joinToString("\n"), style = T.bodySmall, color = Stream.Muted)
                                     @Composable fun Action(label: String, desc: String, color: Color, onClick: () -> Unit) {
                                         Column(Modifier.fillMaxWidth().glass().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp)) {
@@ -835,15 +963,16 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                                             Text(desc, style = T.bodySmall)
                                         }
                                     }
-                                    Action("Merge duplicate cards", "Keep one card per group and combine details/images.", Stream.Lime) {
-                                        val n = store.mergeDuplicateCards(); msg = if (n > 0) "Merged $n duplicate card(s)." else "No duplicate cards to merge."; dupSummary = ""; showDup = false
+                                    Action("Merge exact duplicates", "Only cards with the same code value/format are auto-merged.", Stream.Lime) {
+                                        val n = store.mergeDuplicateCards(); msg = if (n > 0) "Merged $n exact duplicate card(s)." else "No exact duplicate cards to merge."; dupSummary = ""; showDup = false
                                     }
-                                    Action("Remove extra duplicate cards", "Keep the first copy and delete the rest.", Stream.Coral) {
-                                        val n = store.clearDuplicateCards(); msg = if (n > 0) "Removed $n duplicate card(s)." else "No duplicate cards to remove."; dupSummary = ""; showDup = false
+                                    Action("Remove exact duplicates", "Keep the first exact copy and delete the rest.", Stream.Coral) {
+                                        val n = store.clearDuplicateCards(); msg = if (n > 0) "Removed $n exact duplicate card(s)." else "No exact duplicate cards to remove."; dupSummary = ""; showDup = false
                                     }
-                                    Action("Remove duplicate images", "Delete repeated image files inside cards.", Stream.Lime) {
+                                    Action("Remove duplicate images", "Delete repeated image files (same content hash).", Stream.Lime) {
                                         val n = store.removeDuplicateImages(); msg = if (n > 0) "Removed $n duplicate image(s)." else "No duplicate images to remove."; dupSummary = ""; showDup = false
                                     }
+                                    if (r.possibleCardGroups.isNotEmpty()) Text("Possible duplicates are not auto-removed. Open cards and review them manually.", style = T.bodySmall)
                                 }
                             },
                             confirmButton = {},
@@ -868,7 +997,7 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
             else -> {
                 Section("Sleeve") {
                     Text("Sleeve", style = T.titleLarge)
-                    Text("Version 0.1.16", style = T.bodyMedium)
+                    Text("Version 0.1.17", style = T.bodyMedium)
                     Text("A modern card wallet for passes, loyalty cards, tickets and IDs. Your data stays on this device.", style = T.bodySmall)
                 }
                 Section("Credits") {

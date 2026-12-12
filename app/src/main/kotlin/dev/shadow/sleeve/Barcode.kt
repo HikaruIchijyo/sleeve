@@ -12,8 +12,9 @@ import com.google.zxing.MultiFormatReader
 import com.google.zxing.MultiFormatWriter
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.RGBLuminanceSource
-import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.Result as ZxResult
+import com.google.zxing.common.GlobalHistogramBinarizer
+import com.google.zxing.common.HybridBinarizer
 
 /** Offline barcode rendering (ZXing core). */
 object Barcode {
@@ -56,13 +57,39 @@ object Barcode {
 
     data class Scanned(val value: String, val format: String)
 
-    private val hints = mapOf(DecodeHintType.TRY_HARDER to true, DecodeHintType.POSSIBLE_FORMATS to listOf(
-        BarcodeFormat.QR_CODE, BarcodeFormat.CODE_128, BarcodeFormat.EAN_13, BarcodeFormat.EAN_8,
-        BarcodeFormat.UPC_A, BarcodeFormat.UPC_E, BarcodeFormat.CODE_39, BarcodeFormat.CODE_93,
-        BarcodeFormat.PDF_417, BarcodeFormat.AZTEC, BarcodeFormat.DATA_MATRIX, BarcodeFormat.ITF, BarcodeFormat.CODABAR,
-    ))
+    private val FORMATS_2D = listOf(BarcodeFormat.QR_CODE, BarcodeFormat.AZTEC, BarcodeFormat.DATA_MATRIX, BarcodeFormat.PDF_417)
+    private val FORMATS_1D = listOf(
+        BarcodeFormat.CODE_128, BarcodeFormat.CODE_39, BarcodeFormat.CODE_93,
+        BarcodeFormat.EAN_13, BarcodeFormat.EAN_8, BarcodeFormat.UPC_A, BarcodeFormat.UPC_E,
+        BarcodeFormat.ITF, BarcodeFormat.CODABAR,
+    )
 
-    private fun newReader() = MultiFormatReader().apply { setHints(hints) }
+    private fun hintsFor(formats: List<BarcodeFormat>) = mapOf(
+        DecodeHintType.TRY_HARDER to true,
+        DecodeHintType.POSSIBLE_FORMATS to formats,
+        DecodeHintType.CHARACTER_SET to "UTF-8",
+        DecodeHintType.ALSO_INVERTED to true,
+    )
+
+    private fun reader(formats: List<BarcodeFormat>) = MultiFormatReader().apply { setHints(hintsFor(formats)) }
+
+    fun plausible(scan: Scanned): Boolean {
+        val v = scan.value.trim()
+        if (v.isEmpty()) return false
+        return when (scan.format) {
+            "EAN_13" -> v.matches(Regex("\\d{12,13}"))
+            "EAN_8" -> v.matches(Regex("\\d{7,8}"))
+            "UPC_A" -> v.matches(Regex("\\d{11,12}"))
+            "UPC_E" -> v.matches(Regex("\\d{6,8}"))
+            "ITF" -> v.matches(Regex("\\d{6,}"))
+            "CODE_39" -> v.length in 2..80 && v.matches(Regex("[0-9A-Z\\-\\. \\$/+%]+"))
+            "CODABAR" -> v.length in 2..80 && v.matches(Regex("[0-9A-Da-d\\-\\$:/\\.\\+]+"))
+            "CODE_93" -> v.length in 1..80
+            "CODE_128" -> v.length in 1..120
+            "QR_CODE", "AZTEC", "DATA_MATRIX", "PDF_417" -> v.isNotBlank()
+            else -> v.isNotBlank()
+        }
+    }
 
     /** Decode a barcode/QR from a CameraX frame. Returns null when nothing is found. */
     fun decode(image: ImageProxy): Scanned? = runCatching {
@@ -72,51 +99,72 @@ object Barcode {
         val rot = image.imageInfo.rotationDegrees
         val (w, h, data) = if (rot == 90 || rot == 270) rotateY(bytes, image.width, image.height, rot) else Triple(image.width, image.height, bytes)
         val source = PlanarYUVLuminanceSource(data, w, h, 0, 0, w, h, false)
-        decodeSource(source)
+        decodeSourceBest(source)
     }.getOrNull()
 
-    /** Decode from a gallery/bitmap image. Tries multiple passes for better detection. */
-    fun decode(bitmap: Bitmap): Scanned? = runCatching {
-        // Try original and downscaled variants.
-        val variants = mutableListOf<Bitmap>()
-        variants += bitmap
-        val maxDim = maxOf(bitmap.width, bitmap.height)
-        if (maxDim > 1600) {
-            val scale = 1600f / maxDim.toFloat()
-            variants += Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
-        } else if (maxDim < 800) {
-            val scale = 1200f / maxDim.toFloat()
-            variants += Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
-        }
-        for (bmp in variants) {
-            decodeBitmapPass(bmp)?.let { res ->
-                variants.filter { it !== bitmap }.forEach { runCatching { it.recycle() } }
-                return res
-            }
-            // Try rotated versions (common for phone photos)
-            for (deg in listOf(90, 180, 270)) {
-                val rotated = rotateBitmap(bmp, deg)
-                val r = decodeBitmapPass(rotated)
-                runCatching { rotated.recycle() }
-                if (r != null) {
-                    variants.filter { it !== bitmap }.forEach { runCatching { it.recycle() } }
-                    return r
+    /** Decode from a gallery/bitmap image. Returns best/first plausible result. */
+    fun decode(bitmap: Bitmap): Scanned? = decodeAll(bitmap).firstOrNull()
+
+    /** Decode all plausible unique codes from an image (2D first, then 1D). */
+    fun decodeAll(bitmap: Bitmap): List<Scanned> = runCatching {
+        val found = linkedMapOf<String, Scanned>()
+        fun addAll(items: List<Scanned>) { items.filter { plausible(it) }.forEach { found.putIfAbsent(it.format + "|" + it.value, it) } }
+
+        val variants = buildVariants(bitmap)
+        try {
+            // Pass 1: 2D formats first (prevents false 1D hits on textured cards/photos).
+            for (bmp in variants) {
+                addAll(decodeBitmapPassAll(bmp, FORMATS_2D))
+                if (found.isNotEmpty()) continue
+                for (deg in listOf(90, 180, 270)) {
+                    val rotated = rotateBitmap(bmp, deg)
+                    addAll(decodeBitmapPassAll(rotated, FORMATS_2D))
+                    runCatching { rotated.recycle() }
                 }
             }
+            // Pass 2: 1D only when no 2D found.
+            if (found.isEmpty()) {
+                for (bmp in variants) {
+                    addAll(decodeBitmapPassAll(bmp, FORMATS_1D))
+                    for (deg in listOf(90, 180, 270)) {
+                        val rotated = rotateBitmap(bmp, deg)
+                        addAll(decodeBitmapPassAll(rotated, FORMATS_1D))
+                        runCatching { rotated.recycle() }
+                    }
+                }
+            }
+        } finally {
+            variants.filter { it !== bitmap }.forEach { runCatching { it.recycle() } }
         }
-        variants.filter { it !== bitmap }.forEach { runCatching { it.recycle() } }
-        null
-    }.getOrNull()
+        found.values.toList()
+    }.getOrDefault(emptyList())
 
-    private fun decodeBitmapPass(bitmap: Bitmap): Scanned? {
+    private fun buildVariants(bitmap: Bitmap): List<Bitmap> {
+        val variants = mutableListOf(bitmap)
+        val maxDim = maxOf(bitmap.width, bitmap.height)
+        when {
+            maxDim > 1800 -> {
+                val scale = 1600f / maxDim.toFloat()
+                variants += Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
+            }
+            maxDim < 900 -> {
+                val scale = 1400f / maxDim.toFloat()
+                variants += Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
+            }
+        }
+        return variants
+    }
+
+    private fun decodeBitmapPassAll(bitmap: Bitmap, formats: List<BarcodeFormat>): List<Scanned> {
         val w = bitmap.width; val h = bitmap.height
         val pixels = IntArray(w * h)
         bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-        val source = RGBLuminanceSource(w, h, pixels)
-        decodeSource(source)?.let { return it }
-        // Try center crops (helps when QR is small in a large photo)
-        val crops = listOf(0.75f, 0.5f)
-        for (f in crops) {
+        val out = linkedMapOf<String, Scanned>()
+        fun add(s: Scanned?) { if (s != null && plausible(s)) out.putIfAbsent(s.format + "|" + s.value, s) }
+
+        add(decodeSource(RGBLuminanceSource(w, h, pixels), formats))
+        // center crops help when QR is small in a large photo/document
+        for (f in listOf(0.75f, 0.55f, 0.35f)) {
             val cw = (w * f).toInt().coerceAtLeast(1)
             val ch = (h * f).toInt().coerceAtLeast(1)
             val left = ((w - cw) / 2).coerceAtLeast(0)
@@ -125,24 +173,30 @@ object Barcode {
             for (row in 0 until ch) {
                 System.arraycopy(pixels, (top + row) * w + left, cropPixels, row * cw, cw)
             }
-            val cropSource = RGBLuminanceSource(cw, ch, cropPixels)
-            decodeSource(cropSource)?.let { return it }
+            add(decodeSource(RGBLuminanceSource(cw, ch, cropPixels), formats))
         }
-        return null
+        return out.values.toList()
     }
 
-    private fun decodeSource(source: com.google.zxing.LuminanceSource): Scanned? {
+    private fun decodeSourceBest(source: com.google.zxing.LuminanceSource): Scanned? {
+        decodeSource(source, FORMATS_2D)?.let { return it }
+        return decodeSource(source, FORMATS_1D)
+    }
+
+    private fun decodeSource(source: com.google.zxing.LuminanceSource, formats: List<BarcodeFormat>): Scanned? {
         val attempts = listOf(
             BinaryBitmap(HybridBinarizer(source)),
-            BinaryBitmap(com.google.zxing.common.GlobalHistogramBinarizer(source)),
+            BinaryBitmap(GlobalHistogramBinarizer(source)),
             BinaryBitmap(HybridBinarizer(source.invert())),
-            BinaryBitmap(com.google.zxing.common.GlobalHistogramBinarizer(source.invert())),
+            BinaryBitmap(GlobalHistogramBinarizer(source.invert())),
         )
+        val r = reader(formats)
         for (bitmap in attempts) {
-            val result: ZxResult = runCatching { newReader().decodeWithState(bitmap) }.getOrNull() ?: continue
+            val result: ZxResult = runCatching { r.decodeWithState(bitmap) }.getOrNull() ?: continue
             val fmt = result.barcodeFormat?.name ?: continue
             val text = result.text?.takeIf { it.isNotBlank() } ?: continue
-            return Scanned(text, fmt)
+            val scanned = Scanned(text, fmt)
+            if (plausible(scanned)) return scanned
         }
         return null
     }

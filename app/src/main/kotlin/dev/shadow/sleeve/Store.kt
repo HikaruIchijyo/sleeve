@@ -164,41 +164,90 @@ class Store(private val ctx: Context) {
         markBackedUp(); true
     }.getOrElse { false }
 
-    data class DuplicateReport(val cardGroups: List<List<Card>>, val imageGroups: List<List<Pair<Card, String>>>)
+    data class DuplicateReport(
+        val exactCardGroups: List<List<Card>>,
+        val possibleCardGroups: List<List<Card>>,
+        val imageGroups: List<List<Pair<Card, String>>>,
+    ) {
+        val cardGroups: List<List<Card>> get() = exactCardGroups + possibleCardGroups
+    }
+
+    private fun norm(s: String) = s.trim().lowercase().replace(Regex("\\s+"), " ")
+
+    private fun imageHash(cardId: String, name: String): String? {
+        val f = imageFile(cardId, name)
+        if (!f.exists()) return null
+        return runCatching {
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            f.inputStream().use { input ->
+                val buf = ByteArray(8192)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    md.update(buf, 0, n)
+                }
+            }
+            f.length().toString() + ":" + md.digest().joinToString("") { "%02x".format(it) }
+        }.getOrNull()
+    }
 
     fun duplicateReport(): DuplicateReport {
-        val byCode = cards.filter { it.value.isNotBlank() }.groupBy { it.format + "|" + it.value.trim().lowercase() }
+        // Exact card duplicates: same normalized code value+format.
+        val byCode = cards.filter { it.hasCode }
+            .groupBy { c -> (c.primaryCode?.format ?: c.format) + "|" + norm(c.primaryCode?.value ?: c.value) }
             .values.filter { it.size > 1 }.map { it.toList() }
-        val byName = cards.groupBy { (it.title.trim().lowercase() + "|" + it.org.trim().lowercase() + "|" + it.type) }
-            .values.filter { it.size > 1 && it.first().title.isNotBlank() }.map { it.toList() }
-        val cardGroups = (byCode + byName).distinctBy { g -> g.map { it.id }.sorted().joinToString(",") }
+
+        // Possible duplicates: same title/org/type only when another strong signal matches.
+        val byName = cards.filter { it.title.isNotBlank() }
+            .groupBy { c -> listOf(norm(c.title), norm(c.org), norm(c.type)).joinToString("|") }
+            .values.filter { g -> g.size > 1 }
+        val possible = mutableListOf<List<Card>>()
+        byName.forEach { group ->
+            for (i in group.indices) for (j in i + 1 until group.size) {
+                val a = group[i]; val b = group[j]
+                val sameCode = a.hasCode && b.hasCode && norm(a.displayValue) == norm(b.displayValue) && a.displayFormat == b.displayFormat
+                val sameExpiry = a.expiry.isNotBlank() && norm(a.expiry) == norm(b.expiry)
+                val sameNumber = a.fields.any { af -> af.value.isNotBlank() && b.fields.any { bf -> norm(af.label) == norm(bf.label) && norm(af.value) == norm(bf.value) } }
+                val sharedImage = a.images.isNotEmpty() && b.images.isNotEmpty() && a.images.any { an -> b.images.any { bn -> imageHash(a.id, an) != null && imageHash(a.id, an) == imageHash(b.id, bn) } }
+                if (sameCode || (sameExpiry && sameNumber) || sharedImage) {
+                    val existing = possible.indexOfFirst { p -> p.any { it.id == a.id } || p.any { it.id == b.id } }
+                    if (existing >= 0) {
+                        val merged = (possible[existing] + listOf(a, b)).distinctBy { it.id }
+                        possible[existing] = merged
+                    } else possible += listOf(a, b)
+                }
+            }
+        }
+        val exactCardGroups = byCode.distinctBy { g -> g.map { it.id }.sorted().joinToString(",") }
+        val possibleCardGroups = possible
+            .map { g -> g.distinctBy { it.id } }
+            .filter { g -> g.size > 1 }
+            .distinctBy { g -> g.map { it.id }.sorted().joinToString(",") }
+            .filterNot { g -> exactCardGroups.any { e -> e.map { it.id }.sorted() == g.map { it.id }.sorted() } }
 
         val seen = mutableMapOf<String, MutableList<Pair<Card, String>>>()
         cards.forEach { c ->
             c.images.forEach { name ->
                 val f = imageFile(c.id, name)
                 if (!f.exists()) return@forEach
-                val key = runCatching {
-                    val md = java.security.MessageDigest.getInstance("MD5")
-                    md.update(f.readBytes())
-                    md.digest().joinToString("") { "%02x".format(it) }
-                }.getOrNull() ?: return@forEach
+                val key = imageHash(c.id, name) ?: return@forEach
                 seen.getOrPut(key) { mutableListOf() }.add(c to name)
             }
         }
         val imageGroups = seen.values.filter { it.size > 1 }.map { it.toList() }
-        return DuplicateReport(cardGroups, imageGroups)
+        return DuplicateReport(exactCardGroups, possibleCardGroups, imageGroups)
     }
 
-    fun findDuplicateCards(): List<String> = duplicateReport().cardGroups.map { g -> "Same card: ${g.joinToString { it.title }}" }
+    fun findDuplicateCards(): List<String> = duplicateReport().exactCardGroups.map { g -> "Exact duplicate: ${g.joinToString { it.title }}" } +
+        duplicateReport().possibleCardGroups.map { g -> "Possible duplicate: ${g.joinToString { it.title }}" }
     fun findDuplicateImages(): List<String> = duplicateReport().imageGroups.map { g -> "Duplicate image: ${g.joinToString { (c, n) -> "${c.title}:$n" }}" }
 
     fun mergeDuplicateCards(): Int {
         val report = duplicateReport()
-        if (report.cardGroups.isEmpty()) return 0
+        if (report.exactCardGroups.isEmpty()) return 0
         var removed = 0
         val all = cards.toMutableList()
-        report.cardGroups.forEach { group ->
+        report.exactCardGroups.forEach { group ->
             val live = group.mapNotNull { g -> all.firstOrNull { it.id == g.id } }
             if (live.size < 2) return@forEach
             val keep = live.first()
@@ -215,7 +264,8 @@ class Store(private val ctx: Context) {
                     folderId = merged.folderId.ifBlank { dup.folderId },
                     favourite = merged.favourite || dup.favourite,
                     images = (merged.images + dup.images.filter { it !in merged.images }).distinct(),
-                    fields = (merged.fields + dup.fields.filter { f -> merged.fields.none { it.label == f.label && it.value == f.value } }).distinct()
+                    fields = (merged.fields + dup.fields.filter { f -> merged.fields.none { it.label == f.label && it.value == f.value } }).distinct(),
+                    codes = (merged.allCodes + dup.allCodes).distinctBy { it.format + "|" + it.value }
                 )
                 // move image files from dup to keep
                 dup.images.forEach { name ->
@@ -239,9 +289,9 @@ class Store(private val ctx: Context) {
 
     fun clearDuplicateCards(): Int {
         val report = duplicateReport()
-        if (report.cardGroups.isEmpty()) return 0
+        if (report.exactCardGroups.isEmpty()) return 0
         val toDelete = linkedSetOf<String>()
-        report.cardGroups.forEach { g -> g.drop(1).forEach { toDelete += it.id } }
+        report.exactCardGroups.forEach { g -> g.drop(1).forEach { toDelete += it.id } }
         if (toDelete.isEmpty()) return 0
         toDelete.forEach { id -> runCatching { File(ctx.filesDir, "cards/$id").deleteRecursively() } }
         commit(cards.filter { it.id !in toDelete })
@@ -332,12 +382,21 @@ class Store(private val ctx: Context) {
         true
     }.getOrDefault(false)
 
-    fun decodeImageCode(cardId: String, name: String): Barcode.Scanned? = runCatching {
+    fun decodeImageCode(cardId: String, name: String): Barcode.Scanned? = decodeImageCodes(cardId, name).firstOrNull()
+
+    fun decodeImageCodes(cardId: String, name: String): List<Barcode.Scanned> = runCatching {
         val f = imageFile(cardId, name)
-        if (!f.exists()) return null
-        val bmp = android.graphics.BitmapFactory.decodeFile(f.path) ?: return null
-        try { Barcode.decode(bmp) } finally { bmp.recycle() }
-    }.getOrNull()
+        if (!f.exists()) return emptyList()
+        val bmp = android.graphics.BitmapFactory.decodeFile(f.path) ?: return emptyList()
+        try { Barcode.decodeAll(bmp) } finally { bmp.recycle() }
+    }.getOrDefault(emptyList())
+
+    fun decodeCodesFromUri(uri: Uri): List<Barcode.Scanned> = runCatching {
+        ctx.contentResolver.openInputStream(uri)?.use { input ->
+            val bmp = android.graphics.BitmapFactory.decodeStream(input) ?: return emptyList()
+            try { Barcode.decodeAll(bmp) } finally { bmp.recycle() }
+        } ?: emptyList()
+    }.getOrDefault(emptyList())
 
     private fun scaleBitmap(src: Bitmap, max: Int): Bitmap {
         val w = src.width; val h = src.height; val m = maxOf(w, h)
