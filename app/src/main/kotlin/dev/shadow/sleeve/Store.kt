@@ -158,19 +158,6 @@ class Store(private val ctx: Context) {
         markBackedUp(); true
     }.getOrElse { false }
 
-    fun findDuplicateCards(): List<String> {
-        val msgs = mutableListOf<String>()
-        val byCode = cards.filter { it.value.isNotBlank() }.groupBy { it.format + "|" + it.value.trim() }
-        byCode.values.filter { it.size > 1 }.forEach { g -> msgs += "Same code: ${g.joinToString { it.title }}" }
-        val byName = cards.groupBy { (it.title.trim().lowercase() + "|" + it.org.trim().lowercase() + "|" + it.type) }
-        byName.values.filter { it.size > 1 && it.first().title.isNotBlank() }.forEach { g ->
-            val key = g.first().title
-            val msg = "Same name/type: ${g.joinToString { it.title }}"
-            if (msgs.none { it == msg }) msgs += msg
-        }
-        return msgs
-    }
-
     data class DuplicateReport(val cardGroups: List<List<Card>>, val imageGroups: List<List<Pair<Card, String>>>)
 
     fun duplicateReport(): DuplicateReport {

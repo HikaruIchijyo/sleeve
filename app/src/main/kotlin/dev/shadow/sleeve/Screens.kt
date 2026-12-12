@@ -848,5 +848,3 @@ private fun shareCardPdf(ctx: Context, store: Store, card: Card) {
     val i = Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     ctx.startActivity(Intent.createChooser(i, "Share card PDF"))
 }
-)
-}
