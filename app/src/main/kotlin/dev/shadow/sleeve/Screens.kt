@@ -152,7 +152,7 @@ fun WalletScreen(store: Store, onOpen: (Card) -> Unit) {
         AlertDialog(
             onDismissRequest = { moveCard = null }, containerColor = Color(0xFF1B1E24),
             title = { Text("Move card", style = T.titleLarge) },
-            text = { Text("Move "${mc.title}" up or down in the list. (Card order will switch to Manual.)", style = T.bodyMedium) },
+            text = { Text("Move ${mc.title} up or down in the list. (Card order will switch to Manual.)", style = T.bodyMedium) },
             confirmButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton({ store.move(mc.id, -1); moveCard = null }) { Text("Move up", color = Stream.Lime) }
@@ -785,7 +785,7 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
             else -> {
                 Section("Sleeve") {
                     Text("Sleeve", style = T.titleLarge)
-                    Text("Version 0.1.12", style = T.bodyMedium)
+                    Text("Version 0.1.13", style = T.bodyMedium)
                     Text("A modern card wallet for passes, loyalty cards, tickets and IDs. Your data stays on this device.", style = T.bodySmall)
                 }
                 Section("Credits") {

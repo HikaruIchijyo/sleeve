@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.1.12
+## v0.1.13
 
 - Encrypted backups are now enabled by default (AES-256-GCM), even without a password.
 - Added optional backup password for extra protection (set/change/remove in Backup settings).
