@@ -730,13 +730,13 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                                             Text(desc, style = T.bodySmall)
                                         }
                                     }
-                                    Action("Merge duplicate cards", "Keep one card per group and combine details/images.") {
+                                    Action("Merge duplicate cards", "Keep one card per group and combine details/images.", Stream.Lime) {
                                         val n = store.mergeDuplicateCards(); msg = if (n > 0) "Merged $n duplicate card(s)." else "No duplicate cards to merge."; dupSummary = ""; showDup = false
                                     }
-                                    Action("Remove extra duplicate cards", "Keep the first copy and delete the rest.") {
+                                    Action("Remove extra duplicate cards", "Keep the first copy and delete the rest.", Stream.Coral) {
                                         val n = store.clearDuplicateCards(); msg = if (n > 0) "Removed $n duplicate card(s)." else "No duplicate cards to remove."; dupSummary = ""; showDup = false
                                     }
-                                    Action("Remove duplicate images", "Delete repeated image files inside cards.") {
+                                    Action("Remove duplicate images", "Delete repeated image files inside cards.", Stream.Lime) {
                                         val n = store.removeDuplicateImages(); msg = if (n > 0) "Removed $n duplicate image(s)." else "No duplicate images to remove."; dupSummary = ""; showDup = false
                                     }
                                 }
