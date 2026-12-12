@@ -57,7 +57,10 @@ object Expiry {
         return (diff.toDouble() / 86_400_000.0).roundToInt()
     }
 
-    fun isExpired(raw: String): Boolean = (daysUntil(raw) ?: return false) < 0
+    fun isExpired(raw: String): Boolean {
+        val d = daysUntil(raw) ?: return false
+        return d < 0
+    }
 
     fun isSoon(raw: String): Boolean {
         val d = daysUntil(raw) ?: return false
