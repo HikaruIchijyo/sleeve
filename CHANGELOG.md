@@ -2,6 +2,14 @@
 
 All notable changes to Sleeve are documented here.
 
+## 0.1.8 (pre-release)
+
+### Fixed
+- Back gesture from photo viewer now returns to the image list/editor/detail context instead of closing the whole screen.
+
+### Added
+- Duplicate management in Backup > Maintenance: find duplicates, merge duplicate cards, clear duplicate cards, remove duplicate images, or leave them as is.
+
 ## 0.1.7 (pre-release)
 
 ### Added

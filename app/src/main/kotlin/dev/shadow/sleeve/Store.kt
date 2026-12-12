@@ -171,25 +171,109 @@ class Store(private val ctx: Context) {
         return msgs
     }
 
-    fun findDuplicateImages(): List<String> {
-        val seen = mutableMapOf<String, String>() // hash -> "card/title"
-        val msgs = mutableListOf<String>()
+    data class DuplicateReport(val cardGroups: List<List<Card>>, val imageGroups: List<List<Pair<Card, String>>>)
+
+    fun duplicateReport(): DuplicateReport {
+        val byCode = cards.filter { it.value.isNotBlank() }.groupBy { it.format + "|" + it.value.trim().lowercase() }
+            .values.filter { it.size > 1 }.map { it.toList() }
+        val byName = cards.groupBy { (it.title.trim().lowercase() + "|" + it.org.trim().lowercase() + "|" + it.type) }
+            .values.filter { it.size > 1 && it.first().title.isNotBlank() }.map { it.toList() }
+        val cardGroups = (byCode + byName).distinctBy { g -> g.map { it.id }.sorted().joinToString(",") }
+
+        val seen = mutableMapOf<String, MutableList<Pair<Card, String>>>()
         cards.forEach { c ->
             c.images.forEach { name ->
                 val f = imageFile(c.id, name)
                 if (!f.exists()) return@forEach
                 val key = runCatching {
-                    val bytes = f.readBytes()
                     val md = java.security.MessageDigest.getInstance("MD5")
-                    md.update(bytes)
+                    md.update(f.readBytes())
                     md.digest().joinToString("") { "%02x".format(it) }
                 }.getOrNull() ?: return@forEach
-                val where = "${c.title}:$name"
-                val prev = seen[key]
-                if (prev != null) msgs += "Duplicate image: $prev and $where" else seen[key] = where
+                seen.getOrPut(key) { mutableListOf() }.add(c to name)
             }
         }
-        return msgs
+        val imageGroups = seen.values.filter { it.size > 1 }.map { it.toList() }
+        return DuplicateReport(cardGroups, imageGroups)
+    }
+
+    fun findDuplicateCards(): List<String> = duplicateReport().cardGroups.map { g -> "Same card: ${g.joinToString { it.title }}" }
+    fun findDuplicateImages(): List<String> = duplicateReport().imageGroups.map { g -> "Duplicate image: ${g.joinToString { (c, n) -> "${c.title}:$n" }}" }
+
+    fun mergeDuplicateCards(): Int {
+        val report = duplicateReport()
+        if (report.cardGroups.isEmpty()) return 0
+        var removed = 0
+        val all = cards.toMutableList()
+        report.cardGroups.forEach { group ->
+            val live = group.mapNotNull { g -> all.firstOrNull { it.id == g.id } }
+            if (live.size < 2) return@forEach
+            val keep = live.first()
+            var merged = keep
+            live.drop(1).forEach { dup ->
+                merged = merged.copy(
+                    title = merged.title.ifBlank { dup.title },
+                    org = merged.org.ifBlank { dup.org },
+                    value = merged.value.ifBlank { dup.value },
+                    format = if (merged.value.isBlank()) dup.format else merged.format,
+                    type = merged.type.ifBlank { dup.type },
+                    notes = if (merged.notes.isBlank()) dup.notes else if (dup.notes.isBlank() || merged.notes.contains(dup.notes)) merged.notes else merged.notes + "\n" + dup.notes,
+                    expiry = merged.expiry.ifBlank { dup.expiry },
+                    folderId = merged.folderId.ifBlank { dup.folderId },
+                    favourite = merged.favourite || dup.favourite,
+                    images = (merged.images + dup.images.filter { it !in merged.images }).distinct(),
+                    fields = (merged.fields + dup.fields.filter { f -> merged.fields.none { it.label == f.label && it.value == f.value } }).distinct()
+                )
+                // move image files from dup to keep
+                dup.images.forEach { name ->
+                    val src = imageFile(dup.id, name)
+                    val dst = imageFile(keep.id, name)
+                    if (src.exists() && !dst.exists()) {
+                        dst.parentFile?.mkdirs()
+                        runCatching { src.copyTo(dst, overwrite = false) }
+                    }
+                }
+                runCatching { File(ctx.filesDir, "cards/${dup.id}").deleteRecursively() }
+                all.removeAll { it.id == dup.id }
+                removed++
+            }
+            val idx = all.indexOfFirst { it.id == keep.id }
+            if (idx >= 0) all[idx] = merged
+        }
+        if (removed > 0) commit(all)
+        return removed
+    }
+
+    fun clearDuplicateCards(): Int {
+        val report = duplicateReport()
+        if (report.cardGroups.isEmpty()) return 0
+        val toDelete = linkedSetOf<String>()
+        report.cardGroups.forEach { g -> g.drop(1).forEach { toDelete += it.id } }
+        if (toDelete.isEmpty()) return 0
+        toDelete.forEach { id -> runCatching { File(ctx.filesDir, "cards/$id").deleteRecursively() } }
+        commit(cards.filter { it.id !in toDelete })
+        return toDelete.size
+    }
+
+    fun removeDuplicateImages(): Int {
+        val report = duplicateReport()
+        if (report.imageGroups.isEmpty()) return 0
+        var removed = 0
+        val updated = cards.map { c ->
+            var imgs = c.images.toList()
+            report.imageGroups.forEach { group ->
+                group.drop(1).forEach { (card, name) ->
+                    if (card.id == c.id && name in imgs && imgs.size > 1) {
+                        imgs = imgs.filterNot { it == name }
+                        runCatching { imageFile(c.id, name).delete() }
+                        removed++
+                    }
+                }
+            }
+            c.copy(images = imgs)
+        }
+        if (removed > 0) commit(updated)
+        return removed
     }
 
     fun sortedCards(): List<Card> = when (sortBy) {

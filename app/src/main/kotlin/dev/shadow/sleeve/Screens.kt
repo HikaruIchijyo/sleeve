@@ -164,7 +164,7 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
         view.keepScreenOn = true
         onDispose { win.attributes = win.attributes.also { it.screenBrightness = old }; view.keepScreenOn = false }
     }
-    BackHandler(big) { big = false }
+    BackHandler(big || viewPhoto != null) { if (big) big = false else viewPhoto = null }
     Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).padding(bottom = 40.dp)) {
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -702,14 +702,39 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                     }
                 }
                 Section("Maintenance") {
+                    var showDup by remember { mutableStateOf(false) }
+                    var dupSummary by remember { mutableStateOf("") }
                     Text("Find duplicate cards or duplicate images stored in Sleeve.", style = T.bodySmall)
-                    Pill("Find duplicates", false) {
-                        val cardsDup = store.findDuplicateCards()
-                        val imgsDup = store.findDuplicateImages()
-                        msg = when {
-                            cardsDup.isEmpty() && imgsDup.isEmpty() -> "No duplicates found."
-                            else -> (cardsDup + imgsDup).take(8).joinToString("\n") + if (cardsDup.size + imgsDup.size > 8) "\n…" else ""
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Pill("Find duplicates", false) {
+                            val r = store.duplicateReport()
+                            dupSummary = "Cards: ${r.cardGroups.size} group(s), images: ${r.imageGroups.size} group(s)"
+                            showDup = true
                         }
+                    }
+                    if (dupSummary.isNotEmpty()) Text(dupSummary, style = T.bodySmall)
+                    if (showDup) {
+                        val r = store.duplicateReport()
+                        AlertDialog(
+                            onDismissRequest = { showDup = false }, containerColor = Color(0xFF1B1E24),
+                            title = { Text("Duplicates", style = T.titleLarge) },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Duplicate card groups: ${r.cardGroups.size}\nDuplicate image groups: ${r.imageGroups.size}", style = T.bodyMedium)
+                                    val lines = (r.cardGroups.take(4).map { "Cards: " + it.joinToString { c -> c.title } } + r.imageGroups.take(4).map { "Images: " + it.joinToString { (c, n) -> "${c.title}/$n" } })
+                                    if (lines.isNotEmpty()) Text(lines.joinToString("\n"), style = T.bodySmall)
+                                    Text("Merge keeps one card and combines details/images. Clear removes extra duplicates. Image cleanup removes repeated image files.", style = T.bodySmall)
+                                }
+                            },
+                            confirmButton = {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    TextButton({ val n = store.mergeDuplicateCards(); msg = if (n > 0) "Merged $n duplicate card(s)." else "No duplicate cards to merge."; dupSummary = ""; showDup = false }) { Text("Merge duplicate cards", color = Stream.Lime) }
+                                    TextButton({ val n = store.clearDuplicateCards(); msg = if (n > 0) "Removed $n duplicate card(s)." else "No duplicate cards to remove."; dupSummary = ""; showDup = false }) { Text("Clear duplicate cards", color = Stream.Coral) }
+                                    TextButton({ val n = store.removeDuplicateImages(); msg = if (n > 0) "Removed $n duplicate image(s)." else "No duplicate images to remove."; dupSummary = ""; showDup = false }) { Text("Remove duplicate images", color = Stream.Lime) }
+                                }
+                            },
+                            dismissButton = { TextButton({ showDup = false }) { Text("Leave as is", color = Stream.Muted) } }
+                        )
                     }
                 }
                 Section("Encryption") {
@@ -725,7 +750,7 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
             else -> {
                 Section("Sleeve") {
                     Text("Sleeve", style = T.titleLarge)
-                    Text("Version 0.1.7", style = T.bodyMedium)
+                    Text("Version 0.1.8", style = T.bodyMedium)
                     Text("A modern card wallet for passes, loyalty cards, tickets and IDs. Your data stays on this device.", style = T.bodySmall)
                 }
                 Section("Credits") {
@@ -822,4 +847,6 @@ private fun shareCardPdf(ctx: Context, store: Store, card: Card) {
     val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", out)
     val i = Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     ctx.startActivity(Intent.createChooser(i, "Share card PDF"))
+}
+)
 }
