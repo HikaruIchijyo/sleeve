@@ -75,25 +75,81 @@ object Barcode {
         decodeSource(source)
     }.getOrNull()
 
-    /** Decode from a gallery/bitmap image. */
+    /** Decode from a gallery/bitmap image. Tries multiple passes for better detection. */
     fun decode(bitmap: Bitmap): Scanned? = runCatching {
+        // Try original and downscaled variants.
+        val variants = mutableListOf<Bitmap>()
+        variants += bitmap
+        val maxDim = maxOf(bitmap.width, bitmap.height)
+        if (maxDim > 1600) {
+            val scale = 1600f / maxDim.toFloat()
+            variants += Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
+        } else if (maxDim < 800) {
+            val scale = 1200f / maxDim.toFloat()
+            variants += Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
+        }
+        for (bmp in variants) {
+            decodeBitmapPass(bmp)?.let { res ->
+                variants.filter { it !== bitmap }.forEach { runCatching { it.recycle() } }
+                return res
+            }
+            // Try rotated versions (common for phone photos)
+            for (deg in listOf(90, 180, 270)) {
+                val rotated = rotateBitmap(bmp, deg)
+                val r = decodeBitmapPass(rotated)
+                runCatching { rotated.recycle() }
+                if (r != null) {
+                    variants.filter { it !== bitmap }.forEach { runCatching { it.recycle() } }
+                    return r
+                }
+            }
+        }
+        variants.filter { it !== bitmap }.forEach { runCatching { it.recycle() } }
+        null
+    }.getOrNull()
+
+    private fun decodeBitmapPass(bitmap: Bitmap): Scanned? {
         val w = bitmap.width; val h = bitmap.height
         val pixels = IntArray(w * h)
         bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
         val source = RGBLuminanceSource(w, h, pixels)
-        decodeSource(source)
-    }.getOrNull()
+        decodeSource(source)?.let { return it }
+        // Try center crops (helps when QR is small in a large photo)
+        val crops = listOf(0.75f, 0.5f)
+        for (f in crops) {
+            val cw = (w * f).toInt().coerceAtLeast(1)
+            val ch = (h * f).toInt().coerceAtLeast(1)
+            val left = ((w - cw) / 2).coerceAtLeast(0)
+            val top = ((h - ch) / 2).coerceAtLeast(0)
+            val cropPixels = IntArray(cw * ch)
+            for (row in 0 until ch) {
+                System.arraycopy(pixels, (top + row) * w + left, cropPixels, row * cw, cw)
+            }
+            val cropSource = RGBLuminanceSource(cw, ch, cropPixels)
+            decodeSource(cropSource)?.let { return it }
+        }
+        return null
+    }
 
     private fun decodeSource(source: com.google.zxing.LuminanceSource): Scanned? {
-        val bitmap = BinaryBitmap(HybridBinarizer(source))
-        val reader = newReader()
-        val result: ZxResult = runCatching { reader.decodeWithState(bitmap) }.getOrElse {
-            // try inverted for white-on-dark codes
-            runCatching { newReader().decodeWithState(BinaryBitmap(HybridBinarizer(source.invert()))) }.getOrNull()
-        } ?: return null
-        val fmt = result.barcodeFormat?.name ?: return null
-        val text = result.text?.takeIf { it.isNotBlank() } ?: return null
-        return Scanned(text, fmt)
+        val attempts = listOf(
+            BinaryBitmap(HybridBinarizer(source)),
+            BinaryBitmap(com.google.zxing.common.GlobalHistogramBinarizer(source)),
+            BinaryBitmap(HybridBinarizer(source.invert())),
+            BinaryBitmap(com.google.zxing.common.GlobalHistogramBinarizer(source.invert())),
+        )
+        for (bitmap in attempts) {
+            val result: ZxResult = runCatching { newReader().decodeWithState(bitmap) }.getOrNull() ?: continue
+            val fmt = result.barcodeFormat?.name ?: continue
+            val text = result.text?.takeIf { it.isNotBlank() } ?: continue
+            return Scanned(text, fmt)
+        }
+        return null
+    }
+
+    private fun rotateBitmap(src: Bitmap, degrees: Int): Bitmap {
+        val m = android.graphics.Matrix().apply { postRotate(degrees.toFloat()) }
+        return Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
     }
 
     private fun rotateY(data: ByteArray, width: Int, height: Int, rotation: Int): Triple<Int, Int, ByteArray> {

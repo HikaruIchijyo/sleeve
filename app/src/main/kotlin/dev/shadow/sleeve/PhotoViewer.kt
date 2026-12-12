@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -33,21 +34,50 @@ fun PhotoViewer(
     onClose: () -> Unit,
     onSave: ((Bitmap) -> Unit)? = null,
 ) {
+    val src = remember(file.path, file.lastModified()) { BitmapFactory.decodeFile(file.path) }
+    if (src == null) {
+        Box(Modifier.fillMaxSize().background(Color.Black), Alignment.Center) {
+            RoundBtn("‹", "Close", tint = Color.White, onClick = onClose)
+            Text("Couldn't load image", color = Color.White)
+        }
+        return
+    }
+    CropEditor(
+        source = src,
+        title = "Photo",
+        confirmLabel = "Save",
+        startInEdit = false,
+        showAdjust = canEdit && onSave != null,
+        onClose = onClose,
+        onConfirm = { bmp -> if (onSave != null) onSave(bmp) else onClose() }
+    )
+}
+
+/** Crop/rotate editor used for captured photos and existing images. */
+@Composable
+fun CropEditor(
+    source: Bitmap,
+    title: String = "Crop photo",
+    confirmLabel: String = "Save",
+    startInEdit: Boolean = true,
+    showAdjust: Boolean = true,
+    onClose: () -> Unit,
+    onConfirm: (Bitmap) -> Unit,
+) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
-    var edit by remember { mutableStateOf(false) }
+    var edit by remember { mutableStateOf(startInEdit) }
     var rot by remember { mutableIntStateOf(0) }
-    val src = remember(file.path, file.lastModified()) { BitmapFactory.decodeFile(file.path) }
-    val rotated = remember(src, rot) {
-        if (src == null || rot % 360 == 0) src
+    val rotated = remember(source, rot) {
+        if (rot % 360 == 0) source
         else {
             val m = android.graphics.Matrix().apply { postRotate(rot.toFloat()) }
-            Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
+            Bitmap.createBitmap(source, 0, 0, source.width, source.height, m, true)
         }
     }
-    val img = remember(rotated) { rotated?.asImageBitmap() }
+    val img = remember(rotated) { rotated.asImageBitmap() }
     val changed = edit || rot % 360 != 0
 
     Box(
@@ -55,42 +85,38 @@ fun PhotoViewer(
             .onSizeChanged { boxSize = it }
             .pointerInput(edit) {
                 detectTransformGestures { _, pan, zoom, _ ->
-                    if (edit || scale > 1f) {
-                        scale = (scale * zoom).coerceIn(1f, 5f)
+                    if (edit) {
+                        scale = (scale * zoom).coerceIn(1f, 6f)
                         offsetX += pan.x
                         offsetY += pan.y
-                        if (scale <= 1f) { offsetX = 0f; offsetY = 0f }
                     }
                 }
             }
     ) {
-        if (img != null) {
-            Image(
-                img, "Photo",
-                modifier = Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = scale; scaleY = scale
-                    translationX = offsetX; translationY = offsetY
-                },
-                contentScale = ContentScale.Fit
-            )
-        } else {
-            Text("Couldn't load image", color = Color.White, modifier = Modifier.align(Alignment.Center))
+        Image(
+            img, "Photo",
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                scaleX = scale; scaleY = scale
+                translationX = offsetX; translationY = offsetY
+            },
+            contentScale = ContentScale.Fit
+        )
+
+        if (edit) {
+            Box(Modifier.fillMaxSize().padding(24.dp).padding(top = 90.dp, bottom = 120.dp)) {
+                Box(Modifier.fillMaxSize().border(1.dp, Color(0x88FFFFFF), androidx.compose.foundation.shape.RoundedCornerShape(8.dp)))
+            }
         }
 
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(16.dp).align(Alignment.TopCenter), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             RoundBtn("‹", "Close", tint = Color.White, onClick = onClose)
-            Text(if (edit) "Crop / adjust" else "Photo", color = Color.White, style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
-            if (canEdit && onSave != null && rotated != null) {
+            Text(if (edit) "Adjust / crop" else title, color = Color.White, style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+            if (showAdjust) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     RoundBtn("↻", "Rotate", tint = Color.White) { rot = (rot + 90) % 360; scale = 1f; offsetX = 0f; offsetY = 0f }
-                    if (changed) {
-                        Pill("Save") {
-                            val out = cropVisible(rotated, boxSize, scale, offsetX, offsetY) ?: rotated
-                            onSave(out)
-                            edit = false
-                        }
-                    } else {
-                        Pill("Crop", false) { edit = true; scale = 1f; offsetX = 0f; offsetY = 0f }
+                    Pill(confirmLabel) {
+                        val out = if (changed) (cropVisible(rotated, boxSize, scale, offsetX, offsetY) ?: rotated) else rotated
+                        onConfirm(out)
                     }
                 }
             } else {
@@ -98,12 +124,16 @@ fun PhotoViewer(
             }
         }
 
-        if (edit) {
-            Text("Pinch to zoom and drag to position, then tap Save. Use ↻ to rotate.", color = Color(0xCCFFFFFF), style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 20.dp, vertical = 28.dp))
-        } else if (canEdit && onSave != null && rotated != null) {
-            Text("Use ↻ to rotate or Crop to zoom/crop the photo.", color = Color(0x99FFFFFF), style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 20.dp, vertical = 28.dp))
+        Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 20.dp, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (edit) "Pinch to zoom, drag to position, rotate, then save." else "Tap Crop to adjust.", color = Color(0xDDFFFFFF), style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
+            if (showAdjust) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill(if (edit) "Reset" else "Crop", false) {
+                        if (edit) { scale = 1f; offsetX = 0f; offsetY = 0f; rot = 0 } else { edit = true }
+                    }
+                    if (!edit) Pill("Done", false) { onClose() }
+                }
+            }
         }
     }
 }

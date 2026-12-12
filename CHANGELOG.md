@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.16
+
+- Simplified add/edit flow: one Camera / Photo / PDF row; images auto-save and auto-detect QR/barcodes.
+- Improved QR/barcode detection (multi-pass: scale/rotate/crops, hybrid + histogram binarizers, inverted).
+- Camera capture now opens a crop/rotate editor before saving (adjust, rotate, save).
+- Manual code fields moved under optional "Manual code" section (image/QR-first flow).
+
 ## v0.1.15
 
 - Auto-scan QR/barcodes from already-added photos when opening a card (and in editor).
