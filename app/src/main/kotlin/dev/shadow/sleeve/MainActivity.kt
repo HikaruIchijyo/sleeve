@@ -12,6 +12,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,7 +42,7 @@ private sealed interface Screen {
     data class Editor(val id: String?) : Screen
 }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     companion object {
         const val ACTION_OPEN_CARD = "dev.shadow.sleeve.OPEN_CARD"
         const val EXTRA_CARD_ID = "card_id"
@@ -47,6 +51,13 @@ class MainActivity : ComponentActivity() {
     private lateinit var store: Store
     private var locked by mutableStateOf(false)
     private var lastPause = 0L
+    private var pendingKeyguard: ((String?) -> Unit)? = null
+
+    private val keyguardLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val cb = pendingKeyguard
+        pendingKeyguard = null
+        if (res.resultCode == android.app.Activity.RESULT_OK) cb?.invoke(null) else cb?.invoke("")
+    }
 
     private fun readStream(intent: Intent?): Uri? {
         val i = intent ?: return null
@@ -102,7 +113,9 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 if (store.lockEnabled && locked) {
-                    Ground(trueBlack = store.trueBlack) { LockScreen(store) { locked = false } }
+                    Ground(trueBlack = store.trueBlack) {
+                        LockScreen(store, onUnlock = { locked = false }, promptDevice = { cb -> promptDeviceUnlock(cb) })
+                    }
                 } else {
                     Ground(trueBlack = store.trueBlack) {
                         when (val s = screen) {
@@ -146,42 +159,142 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         if (::store.isInitialized && store.lockEnabled) lastPause = System.currentTimeMillis()
+        if (::store.isInitialized) store.flushBackup()
         runCatching { SleeveWidget.refresh(applicationContext) }
+    }
+
+    /**
+     * Fingerprint/face or the device screen lock. API 30+ shows both in one prompt; older versions
+     * show biometrics and fall back to the keyguard PIN/pattern.
+     */
+    private fun promptDeviceUnlock(onResult: (String?) -> Unit) {
+        val combined = Build.VERSION.SDK_INT >= 30
+        val authenticators = if (combined) {
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        } else {
+            BiometricManager.Authenticators.BIOMETRIC_WEAK
+        }
+        val status = runCatching { BiometricManager.from(this).canAuthenticate(authenticators) }
+            .getOrDefault(BiometricManager.BIOMETRIC_ERROR_UNSUPPORTED)
+        if (status != BiometricManager.BIOMETRIC_SUCCESS) {
+            if (combined) onResult("Set a fingerprint, face or screen lock in Android settings first.")
+            else keyguardUnlock(onResult)
+            return
+        }
+        val prompt = BiometricPrompt(
+            this,
+            ContextCompat.getMainExecutor(this),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    onResult(null)
+                }
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    val fallback = !combined && (
+                        errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+                            errorCode == BiometricPrompt.ERROR_NO_BIOMETRICS ||
+                            errorCode == BiometricPrompt.ERROR_HW_NOT_PRESENT ||
+                            errorCode == BiometricPrompt.ERROR_HW_UNAVAILABLE
+                        )
+                    when {
+                        fallback -> keyguardUnlock(onResult)
+                        errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+                            errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+                            errorCode == BiometricPrompt.ERROR_CANCELED -> onResult("")
+                        else -> onResult(errString.toString())
+                    }
+                }
+            },
+        )
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Unlock Sleeve")
+            .setAllowedAuthenticators(authenticators)
+            .apply {
+                if (combined) setSubtitle("Confirm it's you")
+                else setNegativeButtonText("Use screen lock PIN")
+            }
+            .build()
+        runCatching { prompt.authenticate(info) }.onFailure { keyguardUnlock(onResult) }
+    }
+
+    private fun keyguardUnlock(onResult: (String?) -> Unit) {
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        if (!km.isDeviceSecure) {
+            onResult("Set a screen lock in Android settings first.")
+            return
+        }
+        val intent = runCatching {
+            km.createConfirmDeviceCredentialIntent("Unlock Sleeve", "Confirm it's you")
+        }.getOrNull()
+        if (intent == null) {
+            onResult("Device lock unavailable.")
+            return
+        }
+        pendingKeyguard = onResult
+        runCatching { keyguardLauncher.launch(intent) }.onFailure {
+            pendingKeyguard = null
+            onResult("Device lock unavailable.")
+        }
     }
 }
 
 @Composable
-private fun LockScreen(store: Store, onUnlock: () -> Unit) {
-    val ctx = LocalContext.current
+private fun LockScreen(store: Store, onUnlock: () -> Unit, promptDevice: ((String?) -> Unit) -> Unit) {
     var pin by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
-    val deviceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
-        if (res.resultCode == android.app.Activity.RESULT_OK) onUnlock() else err = "Not unlocked"
-    }
+    val method = store.effectiveUnlockMethod()
+    // Device-only mode still offers the PIN when one exists, so a removed screen lock can't lock you out.
+    var pinMode by remember { mutableStateOf(method != "device") }
+
     fun deviceUnlock() {
-        val km = ctx.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-        val i = runCatching { km.createConfirmDeviceCredentialIntent("Unlock Sleeve", "Confirm it's you") }.getOrNull()
-        if (i != null) runCatching { deviceLauncher.launch(i) }.onFailure { err = "Device unlock unavailable" }
-        else err = "Set a device screen lock first"
+        err = ""
+        promptDevice { problem ->
+            when {
+                problem == null -> onUnlock()
+                problem.isNotBlank() -> err = problem
+            }
+        }
     }
+
+    LaunchedEffect(Unit) {
+        if (method != "pin") deviceUnlock()
+    }
+
     Column(
         Modifier.fillMaxSize().padding(horizontal = 28.dp),
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text("Sleeve is locked", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(6.dp))
-        Text(if (store.hasPin()) "Enter your PIN to open your passes." else "Unlock with your device screen lock.", style = MaterialTheme.typography.bodySmall)
+        Text(
+            when (method) {
+                "pin" -> "Enter your PIN to open your passes."
+                "both" -> "Use your device lock or your Sleeve PIN."
+                else -> "Unlock with your fingerprint, face or screen lock."
+            },
+            style = MaterialTheme.typography.bodySmall,
+        )
         Spacer(Modifier.height(22.dp))
-        if (store.hasPin()) {
+        if (pinMode) {
             GlassField("PIN", pin, { pin = it.filter { ch -> ch.isDigit() }.take(12) }, keyboard = KeyboardType.NumberPassword)
             Spacer(Modifier.height(10.dp))
             if (err.isNotBlank()) Text(err, style = MaterialTheme.typography.bodySmall, color = Stream.Coral)
             Spacer(Modifier.height(10.dp))
-            Pill("Unlock", true, Modifier.fillMaxWidth()) {
+            Pill("Unlock with PIN", true, Modifier.fillMaxWidth()) {
                 if (store.verifyPin(pin)) onUnlock() else { err = "Wrong PIN, try again."; pin = "" }
             }
+            Spacer(Modifier.height(8.dp))
+        } else if (err.isNotBlank()) {
+            Text(err, style = MaterialTheme.typography.bodySmall, color = Stream.Coral)
+            Spacer(Modifier.height(10.dp))
         }
-        Spacer(Modifier.height(10.dp))
-        Pill("Use device lock", false, Modifier.fillMaxWidth()) { deviceUnlock() }
+        if (method == "device" && !pinMode && store.hasPin()) {
+            Pill("Use Sleeve PIN", false, Modifier.fillMaxWidth()) { err = ""; pinMode = true }
+        } else {
+            Pill(
+                if (method == "pin") "Use device lock" else "Unlock with device",
+                method == "device",
+                Modifier.fillMaxWidth(),
+            ) { if (method == "pin") pinMode = false; deviceUnlock() }
+        }
     }
 }

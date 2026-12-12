@@ -9,6 +9,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -1174,6 +1175,41 @@ private fun SettingsTopBar(title: String, onBack: () -> Unit) {
     }
 }
 
+/**
+ * ACTION_CREATE_DOCUMENT with persistable access, so a chosen backup file keeps working after a
+ * restart. The stock contract doesn't request the persistable flag, which made the grant vanish.
+ */
+private class CreatePersistableDocument(private val mime: String) : ActivityResultContract<String, Uri?>() {
+    override fun createIntent(context: Context, input: String): Intent =
+        Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(mime)
+            .putExtra(Intent.EXTRA_TITLE, input)
+            .addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
+            )
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Uri? =
+        if (resultCode == Activity.RESULT_OK) intent?.data else null
+}
+
+/** ACTION_OPEN_DOCUMENT_TREE with persistable read/write access for a backup folder. */
+private class PickPersistableFolder : ActivityResultContract<Unit?, Uri?>() {
+    override fun createIntent(context: Context, input: Unit?): Intent =
+        Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            .addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION,
+            )
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Uri? =
+        if (resultCode == Activity.RESULT_OK) intent?.data else null
+}
+
 @Composable
 fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> Unit, onBack: () -> Unit) {
     val ctx = LocalContext.current
@@ -1223,22 +1259,18 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
             }
         }
     }
-    val pickAutoBackupFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+    val pickAutoBackupFile = rememberLauncherForActivityResult(CreatePersistableDocument("application/zip")) { uri ->
         if (uri != null) {
-            runCatching { ctx.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
-            store.setBackupFolderUri(null)
-            store.setBackupUri(uri)
-            store.setAutoBackupEnabled(true)
-            msg = if (store.backupNow()) "Auto backup enabled (file)" else "Auto backup enabled, but first backup failed"
+            val kept = store.adoptBackupTarget(uri, folder = false)
+            msg = if (!kept) "Access to that file couldn't be kept. Choose a folder instead."
+            else "Auto backup is on. First backup started."
         }
     }
-    val pickAutoBackupFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+    val pickAutoBackupFolder = rememberLauncherForActivityResult(PickPersistableFolder()) { uri ->
         if (uri != null) {
-            runCatching { ctx.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
-            store.setBackupUri(null)
-            store.setBackupFolderUri(uri)
-            store.setAutoBackupEnabled(true)
-            msg = if (store.backupNow()) "Auto backup enabled (folder)" else "Auto backup enabled, but first backup failed"
+            val kept = store.adoptBackupTarget(uri, folder = true)
+            msg = if (!kept) "Access to that folder couldn't be kept. Try another folder, or choose a file."
+            else "Auto backup is on. First backup started."
         }
     }
 
@@ -1391,6 +1423,7 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                 var pinEdit by remember { mutableStateOf(false) }
                 var pinNew by remember { mutableStateOf("") }
                 var pinErr by remember { mutableStateOf("") }
+                var pinGoal by remember { mutableStateOf("") }
                 Section("Privacy") {
                     SettingRow("Hide app previews", "Block screenshots and hide the recents thumbnail.") {
                         Switch(store.hidePreviews, { store.setHidePreviewsEnabled(it) }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
@@ -1400,10 +1433,21 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                     SettingRow("Lock Sleeve", "Ask for your PIN or device lock when opening the app.") {
                         Switch(store.lockEnabled, { on ->
                             store.setAppLockEnabled(on)
-                            if (on && !store.hasPin()) { pinNew = ""; pinErr = ""; pinEdit = true }
+                            if (on && !store.hasPin()) { pinGoal = ""; pinNew = ""; pinErr = ""; pinEdit = true }
                         }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
                     }
                     if (store.lockEnabled) {
+                        Text("Unlock method", style = T.titleMedium)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Chip("Device lock", store.effectiveUnlockMethod() == "device") { store.setUnlockMethodPref("device") }
+                            Chip("Sleeve PIN", store.effectiveUnlockMethod() == "pin") {
+                                if (store.hasPin()) store.setUnlockMethodPref("pin") else { pinGoal = "pin"; pinNew = ""; pinErr = ""; pinEdit = true }
+                            }
+                            Chip("Both", store.effectiveUnlockMethod() == "both") {
+                                if (store.hasPin()) store.setUnlockMethodPref("both") else { pinGoal = "both"; pinNew = ""; pinErr = ""; pinEdit = true }
+                            }
+                        }
+                        Text("Device lock uses your fingerprint, face or Android screen lock. Sleeve never sees it.", style = T.bodySmall)
                         Text("Auto-lock after", style = T.titleMedium)
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(0 to "Immediately", 1 to "1 min", 5 to "5 min", 15 to "15 min", 30 to "30 min").forEach { (m, label) ->
@@ -1413,7 +1457,7 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                         Text("Time away before Sleeve asks again.", style = T.bodySmall)
                     }
                     SettingRow(if (store.hasPin()) "Change PIN" else "Set a PIN", "A 4–12 digit PIN used by the app lock and locked cards.") {
-                        Pill(if (store.hasPin()) "Change" else "Set", false) { pinNew = ""; pinErr = ""; pinEdit = true }
+                        Pill(if (store.hasPin()) "Change" else "Set", false) { pinGoal = ""; pinNew = ""; pinErr = ""; pinEdit = true }
                     }
                     if (store.hasPin()) Pill("Remove PIN", false) { store.setPin(""); store.setAppLockEnabled(false); msg = "PIN removed and app lock turned off" }
                 }
@@ -1433,7 +1477,7 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                     Text("Sleeve stores cards only on this device. There are no accounts, no cloud sync, and no network access.", style = T.bodySmall)
                 }
                 if (pinEdit) AlertDialog(
-                    onDismissRequest = { pinEdit = false }, containerColor = Color(0xFF1B1E24),
+                    onDismissRequest = { pinGoal = ""; pinEdit = false }, containerColor = Color(0xFF1B1E24),
                     title = { Text(if (store.hasPin()) "Change PIN" else "Set a PIN", style = T.titleLarge) },
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1443,45 +1487,100 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                         }
                     },
                     confirmButton = { TextButton({
-                        if (pinNew.length >= 4) { store.setPin(pinNew); store.setAppLockEnabled(true); pinEdit = false; pinNew = ""; msg = "PIN saved" }
-                        else pinErr = "Use at least 4 digits."
+                        if (pinNew.length >= 4) {
+                            store.setPin(pinNew)
+                            store.setAppLockEnabled(true)
+                            if (pinGoal.isNotBlank()) store.setUnlockMethodPref(pinGoal)
+                            pinGoal = ""
+                            pinEdit = false; pinNew = ""; msg = "PIN saved"
+                        } else pinErr = "Use at least 4 digits."
                     }) { Text("Save", color = Stream.Lime) } },
-                    dismissButton = { TextButton({ pinEdit = false }) { Text("Cancel", color = Stream.Muted) } },
+                    dismissButton = { TextButton({ pinGoal = ""; pinEdit = false }) { Text("Cancel", color = Stream.Muted) } },
                 )
                 if (msg.isNotEmpty()) Text(msg, color = Stream.Lime, style = T.bodyMedium)
             }
             "backup" -> {
-                Section("Automatic backup") {
-                    SettingRow("Auto backup", "Save a backup after changes to your selected file or folder.") {
+                val health = store.backupHealth()
+                val busy = store.backupBusy
+                val statusTint = when {
+                    !health.hasTarget -> Stream.Muted
+                    health.ok -> Stream.Lime
+                    else -> Color(0xFFFFB74D)
+                }
+                val loc = when {
+                    store.backupFolderUri.isNotBlank() -> "Folder: " + store.backupFolderUri.substringAfterLast('/').substringAfterLast("%2F").substringAfterLast("%3A").ifBlank { "Selected folder" }
+                    store.backupUri.isNotBlank() -> "File: " + store.backupUri.substringAfterLast('/').substringAfterLast("%2F").ifBlank { "Selected file" }
+                    else -> "No backup location selected."
+                }
+                Section("Backup") {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            when {
+                                !health.hasTarget -> "No backup location yet"
+                                store.lastBackupError.isNotBlank() -> "Backup needs attention"
+                                else -> health.label
+                            },
+                            style = T.titleLarge,
+                            color = statusTint,
+                        )
+                        Text("Last backup: ${store.lastBackupText()}", style = T.bodyMedium)
+                        Text(loc, style = T.bodySmall, color = Stream.Muted)
+                        Text(
+                            if (store.backupEncrypted) "Backups are encrypted (AES-256-GCM)." else "Backups are not encrypted.",
+                            style = T.bodySmall, color = Stream.Muted,
+                        )
+                    }
+                    if (store.lastBackupError.isNotBlank()) {
+                        Text(store.lastBackupError, style = T.bodySmall, color = Stream.Coral)
+                    }
+                    Pill(
+                        text = when {
+                            busy -> "Backing up…"
+                            !health.hasTarget -> "Choose a backup folder"
+                            health.permissionLost -> "Reconnect backup folder"
+                            else -> "Back up now"
+                        },
+                        primary = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (busy) return@Pill
+                        if (!health.hasTarget || health.permissionLost) pickAutoBackupFolder.launch(Unit)
+                        else store.backupNowAsync()
+                    }
+                    if (health.hasTarget) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Pill(if (store.backupFolderUri.isNotBlank()) "Change folder" else "Use a folder instead", false, Modifier.weight(1f)) {
+                                pickAutoBackupFolder.launch(Unit)
+                            }
+                            Pill(if (store.backupUri.isNotBlank()) "Change file" else "Use a file instead", false, Modifier.weight(1f)) {
+                                pickAutoBackupFile.launch(if (store.backupEncrypted) "sleeve-backup.sleeve" else "sleeve-backup.zip")
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Pill(if (store.verifyBusy) "Verifying…" else "Verify last backup", false, Modifier.weight(1f)) {
+                                if (!store.verifyBusy) store.verifyLatestBackupAsync()
+                            }
+                            Pill("Disconnect", false, Modifier.weight(1f)) {
+                                store.disconnectBackupTarget()
+                            }
+                        }
+                        if (store.verifyMessage.isNotBlank()) Text(
+                            store.verifyMessage,
+                            style = T.bodySmall,
+                            color = if (store.verifyMessage.startsWith("Verified")) Stream.Lime else Color(0xFFFFB74D),
+                        )
+                    }
+                    SettingRow("Automatic backup", "Saves quietly after every change and when you leave the app.") {
                         Switch(store.autoBackup, { on ->
-                            if (on && !store.hasBackupTarget()) { pickAutoBackupFolder.launch(null) } else store.setAutoBackupEnabled(on)
+                            if (on && !store.hasBackupTarget()) pickAutoBackupFolder.launch(Unit) else store.setAutoBackupEnabled(on)
                         }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
                     }
-                    Text("Backup location", style = T.titleMedium)
-                    val loc = when {
-                        store.backupFolderUri.isNotBlank() -> "Folder: " + store.backupFolderUri.substringAfterLast('/').substringAfterLast("%2F").substringAfterLast("%3A").ifBlank { "Selected folder" }
-                        store.backupUri.isNotBlank() -> "File: " + store.backupUri.substringAfterLast('/').substringAfterLast("%2F").ifBlank { "Selected file" }
-                        else -> "No backup location selected."
+                    if (store.autoBackup && health.hasTarget) {
+                        Text("Automatic backup is on. Your folder keeps timestamped copies, so older ones remain restorable.", style = T.bodySmall, color = Stream.Muted)
                     }
-                    Text(loc, style = T.bodySmall)
-                    Text("Last backup: ${store.lastBackupText()}", style = T.bodySmall)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Pill("Folder", false, Modifier.weight(1f)) { pickAutoBackupFolder.launch(null) }
-                        Pill("File", false, Modifier.weight(1f)) { pickAutoBackupFile.launch("sleeve-backup.zip") }
-                        Pill("Backup now", false, Modifier.weight(1f)) { msg = if (store.backupNow()) "Backup saved" else "Choose a backup folder or file first" }
+                    if (health.hasTarget && !health.permissionLost && !health.ok && health.ageDays > 7) {
+                        Text("Your last backup is ${health.ageDays} days old. Back up now to keep it current.", style = T.bodySmall, color = Color(0xFFFFB74D))
                     }
-                }
-                Section("Backup health") {
-                    val health = store.backupHealth()
-                    val tint = when {
-                        !health.hasTarget -> Stream.Muted
-                        health.ok -> Stream.Lime
-                        else -> Color(0xFFFFB74D)
-                    }
-                    Text(health.label, style = T.bodyMedium, color = tint)
-                    if (!health.hasTarget) Text("Pick a folder or file above to keep backups current.", style = T.bodySmall)
-                    else if (health.permissionLost) Text("Re-select the backup folder to restore access.", style = T.bodySmall, color = Color(0xFFFFB74D))
-                    else Text("Backups newer than 7 days show as healthy.", style = T.bodySmall, color = Stream.Muted)
                 }
                 Section("Restore points") {
                     val points = store.backupHistory
@@ -1623,7 +1722,10 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
             else -> {
                 Section("Sleeve") {
                     Text("Sleeve", style = T.titleLarge)
-                    Text("Version 0.1.20", style = T.bodyMedium)
+                    val version = remember {
+                        runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull().orEmpty()
+                    }
+                    Text(if (version.isBlank()) "Sleeve" else "Version $version", style = T.bodyMedium)
                     Text("A modern card wallet for passes, loyalty cards, tickets and IDs. Your data stays on this device.", style = T.bodySmall)
                 }
                 Section("Credits") {

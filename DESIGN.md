@@ -109,6 +109,14 @@ glow backdrop (`Modifier.oslerGround()`, `glowBackdrop`).
   side by side (primary PDF, `tonal` Anki), a muted footer hint and an inline status line in
   `primary`. Never a sheet: scope and count stay visible, and the card disables itself when the
   filtered pool is empty.
+- **Backup**: one status card — `titleLarge` status line tinted by health (`primary` healthy,
+  amber stale/attention, muted when unset), `Last backup` + location + encryption in `bodySmall`
+  muted, then a full-width primary `Pill` (*Back up now*, shows *Backing up…* while busy) and at
+  most two secondary pills per row (*Change folder* / *Change file*, *Verify* / *Disconnect*).
+  Automatic backup is a `Switch` row with a one-line description. Never a three-up pill row.
+- **App lock**: PIN field + one primary `Pill`, then one secondary `Pill` for the device lock;
+  the method choice lives in Settings → Security as `Chip`s (*Device lock*, *Sleeve PIN*, *Both*)
+  with a one-line explanation that Android handles the device lock.
 
 ## 7. Colour usage checklist
 - Selected / progress / CTA → `primary`. Text on it → `onPrimary`.

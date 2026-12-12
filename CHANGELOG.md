@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.1.21
+
+Backups that actually run, one clear backup screen, and fingerprint/face unlock.
+
+- **Backup now works:** writes on "Back up now", no longer needs the file grant to survive a
+  restart, and reports the real reason when a location can't be written.
+- **Automatic backup fixed:** saves quietly shortly after each change (debounced), on leaving the
+  app, and when a backup location is first chosen; the switch turns itself on once a target has
+  been kept.
+- **Clearer backup screen:** one status card with a full-width *Back up now*, last backup, location
+  and encryption line, plus two-up rows for *Change folder* / *Change file* and *Verify* /
+  *Disconnect*. No more three small pills in a row.
+- **Folder picker keeps access:** backup folder and file pickers now request persistable read/write
+  access, so the chosen location keeps working after a reboot.
+- **Fingerprint / face unlock:** the app lock can use biometrics or the Android screen lock, with
+  *Device lock*, *Sleeve PIN* or *Both* chosen in Settings → Security. PIN still works as a
+  fallback on older devices.
+- **Safer folder backups:** a failed write removes the half-written file instead of leaving a
+  corrupt restore point.
+
 ## v0.1.20
 
 A large wallet upgrade: organisation, safety and everyday speed.

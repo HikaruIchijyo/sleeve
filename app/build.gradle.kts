@@ -9,7 +9,7 @@ android {
     defaultConfig {
         applicationId = "dev.shadow.sleeve"
         minSdk = 26; targetSdk = 35
-        versionCode = 20; versionName = "0.1.20"
+        versionCode = 21; versionName = "0.1.21"
     }
     buildTypes { release { isMinifyEnabled = true; isShrinkResources = true
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")) } }
@@ -21,6 +21,9 @@ dependencies {
     val bom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(bom)
     implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.biometric:biometric:1.1.0")
+    // Biometric 1.1.0 pulls an old fragment; ActivityResult APIs need >= 1.3.0.
+    implementation("androidx.fragment:fragment:1.8.5")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.ui:ui")

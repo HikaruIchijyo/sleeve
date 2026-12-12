@@ -1,10 +1,12 @@
 package dev.shadow.sleeve
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -27,6 +29,14 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 import java.security.SecureRandom
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** A restore point recorded every time a backup is written to a folder/file. */
 data class BackupPoint(val name: String, val uri: String, val time: Long, val size: Long = 0L)
@@ -60,6 +70,17 @@ class Store(private val ctx: Context) {
     var pinHash by mutableStateOf(prefs.getString("pinHash", "") ?: ""); private set
     var lastTrashed by mutableStateOf<Card?>(null); private set
 
+    /** True while a backup is being written; the UI shows a spinner. */
+    var backupBusy by mutableStateOf(false); private set
+    /** Last backup failure, shown under the backup controls. Empty when all is well. */
+    var lastBackupError by mutableStateOf(""); private set
+
+    private var backupDirty = false
+    private var importInProgress = false
+    private val backupScope: CoroutineScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
+    private val backupMutex = Mutex()
+    private var backupJob: Job? = null
+
     init {
         runCatching { if (file.exists()) load(JSONObject(file.readText())) }
         backupHistory = runCatching {
@@ -88,7 +109,7 @@ class Store(private val ctx: Context) {
 
     private fun save() {
         runCatching { file.writeText(toJson().toString()) }
-        if (autoBackup && backupUri.isNotBlank()) backupToUri(Uri.parse(backupUri), silent = true)
+        scheduleAutoBackup()
     }
     private fun commit(c: List<Card>) { cards = c; save() }
 
@@ -117,16 +138,53 @@ class Store(private val ctx: Context) {
     fun setShowCardImagesEnabled(v: Boolean) { showCardImages = v; prefs.edit().putBoolean("showCardImages", v).apply() }
     fun setCardBrightnessPref(v: String) { cardBrightness = v; prefs.edit().putString("cardBrightness", v).apply() }
     fun setExpiryReminderEnabled(v: Boolean) { expiryReminder = v; prefs.edit().putBoolean("expiryReminder", v).apply() }
-    fun setAutoBackupEnabled(v: Boolean) { autoBackup = v; prefs.edit().putBoolean("autoBackup", v).apply(); if (v && hasBackupTarget()) backupNow() }
+    fun setAutoBackupEnabled(v: Boolean) {
+        autoBackup = v; prefs.edit().putBoolean("autoBackup", v).apply()
+        if (v) { lastBackupError = ""; scheduleAutoBackup(delayMs = 0) }
+    }
     fun setBackupUri(uri: Uri?) {
         backupUri = uri?.toString().orEmpty()
         prefs.edit().putString("backupUri", backupUri).apply()
+        lastBackupError = ""
     }
     fun setBackupFolderUri(uri: Uri?) {
         backupFolderUri = uri?.toString().orEmpty()
         prefs.edit().putString("backupFolderUri", backupFolderUri).apply()
+        lastBackupError = ""
     }
     fun hasBackupTarget(): Boolean = backupUri.isNotBlank() || backupFolderUri.isNotBlank()
+
+    /** Forgets the backup location and turns automatic backup off. */
+    fun disconnectBackupTarget() {
+        setBackupUri(null)
+        setBackupFolderUri(null)
+        setAutoBackupEnabled(false)
+        lastBackupError = ""
+        verifyMessage = ""
+    }
+
+    /**
+     * Keeps the picked document/folder across restarts and makes it the active backup target.
+     * Returns true when a persistable write grant was actually acquired.
+     */
+    fun adoptBackupTarget(uri: Uri, folder: Boolean): Boolean {
+        val granted = runCatching {
+            ctx.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+        }.isSuccess && hasPersistedWrite(uri)
+        if (folder) setBackupUri(null) else setBackupFolderUri(null)
+        if (folder) setBackupFolderUri(uri) else setBackupUri(uri)
+        lastBackupError = ""
+        // Only switch automatic backup on when the grant survived: otherwise every save would fail.
+        setAutoBackupEnabled(granted)
+        return granted
+    }
+
+    private fun hasPersistedWrite(uri: Uri): Boolean =
+        ctx.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isWritePermission }
+
 
     // ---- Trash / archive ---------------------------------------------------
 
@@ -180,6 +238,10 @@ class Store(private val ctx: Context) {
     fun setIncludeSecretsInBackupEnabled(v: Boolean) { includeSecretsInBackup = v; prefs.edit().putBoolean("includeSecretsInBackup", v).apply() }
     fun setAppLockEnabled(v: Boolean) { lockEnabled = v; prefs.edit().putBoolean("lockEnabled", v).apply() }
     fun setAutoLockTimeout(v: Int) { autoLockMinutes = v.coerceIn(0, 120); prefs.edit().putInt("autoLockMinutes", autoLockMinutes).apply() }
+    var unlockMethod by mutableStateOf(prefs.getString("unlockMethod", "") ?: ""); private set
+    fun setUnlockMethodPref(v: String) { unlockMethod = v; prefs.edit().putString("unlockMethod", v).apply() }
+    /** "device", "pin" or "both"; falls back to PIN when one is set, device lock otherwise. */
+    fun effectiveUnlockMethod(): String = unlockMethod.ifBlank { if (hasPin()) "pin" else "device" }
     fun setLowBalancePref(v: Double) { lowBalanceThreshold = v.coerceAtLeast(0.0); prefs.edit().putString("lowBalanceThreshold", lowBalanceThreshold.toString()).apply() }
 
     // ---- PIN / app lock ----------------------------------------------------
@@ -275,15 +337,14 @@ class Store(private val ctx: Context) {
     fun backupHealth(): BackupHealth {
         val target = hasBackupTarget()
         if (!target) return BackupHealth(false, false, false, -1, false, "No backup target set")
-        val reachable = runCatching {
-            val uri = Uri.parse(if (backupFolderUri.isNotBlank()) backupFolderUri else backupUri)
-            ctx.contentResolver.query(uri, null, null, null, null)?.use { true } ?: false
-        }.getOrDefault(false)
+        val folderOk = backupFolderUri.isNotBlank() && canWriteTo(Uri.parse(backupFolderUri))
+        val fileOk = backupUri.isNotBlank() && canWriteTo(Uri.parse(backupUri))
+        val reachable = folderOk || fileOk
         val permissionLost = !reachable
         val ageDays = if (lastBackup <= 0L) -1 else ((System.currentTimeMillis() - lastBackup) / 86_400_000L).toInt()
         val ok = reachable && lastBackup > 0L && ageDays <= 7
         val label = when {
-            permissionLost -> "Backup folder permission lost"
+            permissionLost -> "Backup location needs access"
             lastBackup <= 0L -> "Never backed up"
             ageDays <= 0 -> "Backed up today"
             ageDays == 1 -> "Backed up yesterday"
@@ -292,6 +353,22 @@ class Store(private val ctx: Context) {
         }
         return BackupHealth(true, reachable, permissionLost, ageDays, ok, label)
     }
+
+    /**
+     * Checks the persisted grant first: a SAF tree grant is held on the tree URI, and opening a
+     * tree URI directly always fails, so probing the stream alone produced false "permission lost".
+     */
+    private fun canWriteTo(uri: Uri): Boolean {
+        val held = ctx.contentResolver.persistedUriPermissions.filter { it.isWritePermission }
+        val key = uri.toString()
+        if (held.any { it.uri == uri || (DocumentsContract.isTreeUri(it.uri) && key.startsWith(it.uri.toString())) }) {
+            return true
+        }
+        // No grant on record: only a plain document can be probed without a false negative.
+        if (DocumentsContract.isTreeUri(uri)) return false
+        return runCatching { ctx.contentResolver.openFileDescriptor(uri, "rw")?.use { true } ?: false }.getOrDefault(false)
+    }
+
 
     // ---- Storage -----------------------------------------------------------
 
@@ -401,12 +478,31 @@ class Store(private val ctx: Context) {
         return runCatching { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()).format(Date(lastBackup)) }.getOrDefault("Never")
     }
     fun backupNow(): Boolean {
-        val folder = backupFolderUri
-        if (folder.isNotBlank()) return backupToFolder(Uri.parse(folder), silent = false)
-        if (backupUri.isNotBlank()) return backupToUri(Uri.parse(backupUri), silent = false)
-        return false
+        backupJob?.cancel()
+        val result = writeBackupToBestTarget()
+        lastBackupError = result.exceptionOrNull()?.let { readableBackupError(it) }.orEmpty()
+        if (result.isSuccess) { backupDirty = false; verifyMessage = "" }
+        return result.isSuccess
+    }
+
+    /** Manual backup off the main thread. Watch [backupBusy] and [lastBackupError] from the UI. */
+    fun backupNowAsync() {
+        backupJob?.cancel()
+        backupJob = backupScope.launch {
+            backupMutex.withLock {
+                backupBusy = true
+                try {
+                    val result = writeBackupToBestTarget()
+                    lastBackupError = result.exceptionOrNull()?.let { readableBackupError(it) }.orEmpty()
+                    if (result.isSuccess) { backupDirty = false; verifyMessage = "" }
+                } finally {
+                    backupBusy = false
+                }
+            }
+        }
     }
     private fun backupPass(): String = backupPassword.ifBlank { "sleeve-default-backup-key-v1" }
+
     fun exportBytes(): ByteArray {
         val plain = exportZipBytes()
         return if (backupEncrypted) encryptBackup(plain, backupPass()) else plain
@@ -450,25 +546,126 @@ class Store(private val ctx: Context) {
         lastBackup = System.currentTimeMillis()
         prefs.edit().putLong("lastBackup", lastBackup).apply()
     }
-    private fun backupToUri(uri: Uri, silent: Boolean): Boolean = runCatching {
+
+    /** Debounced automatic backup, called after every mutation. */
+    private fun scheduleAutoBackup(delayMs: Long = 1200) {
+        if (!autoBackup || !hasBackupTarget() || importInProgress) return
+        backupDirty = true
+        backupJob?.cancel()
+        backupJob = backupScope.launch {
+            if (delayMs > 0) delay(delayMs)
+            runScheduledBackup()
+        }
+    }
+
+    private suspend fun runScheduledBackup() {
+        backupMutex.withLock {
+            if (!autoBackup || !hasBackupTarget() || importInProgress) return@withLock
+            backupBusy = true
+            try {
+                val result = writeBackupToBestTarget()
+                lastBackupError = result.exceptionOrNull()?.let { readableBackupError(it) }.orEmpty()
+                if (result.isSuccess) backupDirty = false
+            } finally {
+                backupBusy = false
+            }
+        }
+    }
+
+    /** Writes a pending backup right now, e.g. when the app goes to the background. */
+    fun flushBackup() {
+        if (!autoBackup || !hasBackupTarget() || !backupDirty) return
+        backupJob?.cancel()
+        backupScope.launch { runScheduledBackup() }
+    }
+
+    private fun writeBackupToBestTarget(): Result<Unit> {
+        var firstError: Throwable? = null
+        if (backupFolderUri.isNotBlank()) {
+            val r = runCatching { backupToFolder(Uri.parse(backupFolderUri), silent = true) }
+            if (r.isSuccess) return Result.success(Unit)
+            firstError = r.exceptionOrNull()
+        }
+        if (backupUri.isNotBlank()) {
+            val r = runCatching { backupToUri(Uri.parse(backupUri), silent = true) }
+            if (r.isSuccess) return Result.success(Unit)
+            return Result.failure(r.exceptionOrNull() ?: firstError ?: IllegalStateException("Backup failed."))
+        }
+        return Result.failure(firstError ?: IllegalStateException("Choose a backup folder first."))
+    }
+
+    private fun readableBackupError(t: Throwable): String = when (t) {
+        is SecurityException -> "Sleeve lost access to the backup location. Choose it again."
+        is java.io.FileNotFoundException -> "The backup location is no longer available. Choose it again."
+        is IllegalArgumentException -> "That backup location can't be written to. Choose another folder."
+        else -> t.message?.takeIf { it.isNotBlank() } ?: "Backup failed. Try choosing the folder again."
+    }
+
+    /** Re-reads the newest backup and checks that it parses. Runs on the caller's thread. */
+    fun verifyLatestBackup(): String {
+        val point = backupHistory.firstOrNull() ?: return "No backups to verify yet."
+        val bytes = runCatching {
+            ctx.contentResolver.openInputStream(Uri.parse(point.uri))?.use { it.readBytes() }
+        }.getOrNull() ?: return "Couldn't read ${point.name}. Choose the backup folder again."
+        val preview = previewBackupBytes(bytes, backupPassword)
+            ?: return "${point.name} can't be read as a Sleeve backup."
+        if (preview.needsPassword) return "${point.name} is encrypted. Set the backup password to verify it."
+        return "Verified ${point.name}: ${preview.cards} card(s), ${preview.images} image(s)."
+    }
+
+    /** Same as [verifyLatestBackup] but off the main thread; watch [verifyBusy] and [verifyMessage]. */
+    var verifyMessage by mutableStateOf(""); private set
+    var verifyBusy by mutableStateOf(false); private set
+
+    fun verifyLatestBackupAsync() {
+        if (verifyBusy) return
+        verifyMessage = ""
+        verifyBusy = true
+        backupScope.launch {
+            val text = runCatching { verifyLatestBackup() }
+                .getOrElse { readableBackupError(it) }
+            verifyMessage = text
+            verifyBusy = false
+        }
+    }
+
+    /** Writes bytes with the most compatible truncating mode the provider supports. */
+    private fun writeBytes(uri: Uri, bytes: ByteArray) {
+        var last: Throwable? = null
+        for (mode in listOf("rwt", "wt", "w")) {
+            try {
+                val out = ctx.contentResolver.openOutputStream(uri, mode) ?: error("This location can't be opened for writing.")
+                out.use { it.write(bytes); it.flush() }
+                return
+            } catch (t: Throwable) { last = t }
+        }
+        throw last ?: IllegalStateException("This location can't be written to.")
+    }
+
+    private fun backupToUri(uri: Uri, silent: Boolean) {
         val bytes = backupBytes()
-        ctx.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } ?: error("no stream")
+        writeBytes(uri, bytes)
         markBackedUp()
         recordBackupPoint(uri.lastPathSegment ?: "Sleeve backup", uri.toString(), bytes.size.toLong())
-        true
-    }.getOrElse { false }
-    private fun backupToFolder(folderUri: Uri, silent: Boolean): Boolean = runCatching {
+    }
+
+    private fun backupToFolder(folderUri: Uri, silent: Boolean) {
         val ext = if (backupEncrypted) "sleeve" else "zip"
         val name = "sleeve-backup-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + "." + ext
         val mime = if (backupEncrypted) "application/octet-stream" else "application/zip"
-        val docUri = android.provider.DocumentsContract.createDocument(ctx.contentResolver, folderUri, mime, name)
-            ?: error("no doc")
+        val docUri = DocumentsContract.createDocument(ctx.contentResolver, folderUri, mime, name)
+            ?: error("Couldn't create a backup file in that folder.")
         val bytes = backupBytes()
-        ctx.contentResolver.openOutputStream(docUri, "w")?.use { it.write(bytes) } ?: error("no stream")
+        try {
+            writeBytes(docUri, bytes)
+        } catch (t: Throwable) {
+            runCatching { DocumentsContract.deleteDocument(ctx.contentResolver, docUri) }
+            throw t
+        }
         markBackedUp()
         recordBackupPoint(name, docUri.toString(), bytes.size.toLong())
-        true
-    }.getOrElse { false }
+    }
+
 
     data class DuplicateReport(
         val exactCardGroups: List<List<Card>>,
@@ -666,6 +863,7 @@ class Store(private val ctx: Context) {
         FileOutputStream(File(dir, name)).use { scaled.compress(Bitmap.CompressFormat.JPEG, 88, it) }
         if (scaled !== bmp) scaled.recycle()
         bmp.recycle()
+        save()
         name
     }.getOrNull()
 
@@ -689,17 +887,20 @@ class Store(private val ctx: Context) {
             out += name
         }
         renderer.close(); pfd.close()
+        save()
         out
     }.getOrDefault(emptyList())
 
     fun removeImage(cardId: String, name: String) {
         runCatching { imageFile(cardId, name).delete() }
+        save()
     }
 
     fun replaceImage(cardId: String, name: String, bmp: Bitmap): Boolean = runCatching {
         val f = imageFile(cardId, name)
         f.parentFile?.mkdirs()
         FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        save()
         true
     }.getOrDefault(false)
 
@@ -832,7 +1033,18 @@ class Store(private val ctx: Context) {
     }.getOrNull()
 
     /** Import Sleeve backup from bytes: encrypted wrapper, ZIP (with images), or plain JSON. */
-    fun importBackupBytes(bytes: ByteArray, merge: Boolean = true, password: String = ""): ImportReport = runCatching {
+    fun importBackupBytes(bytes: ByteArray, merge: Boolean = true, password: String = ""): ImportReport {
+        importInProgress = true
+        val report = try {
+            runCatching { importBytesUnchecked(bytes, merge, password) }.getOrDefault(ImportReport())
+        } finally {
+            importInProgress = false
+        }
+        scheduleAutoBackup(delayMs = 0)
+        return report
+    }
+
+    private fun importBytesUnchecked(bytes: ByteArray, merge: Boolean, password: String): ImportReport = runCatching {
         var raw = bytes
         val asText = runCatching { raw.decodeToString().trim().removePrefix("\ufeff") }.getOrNull()
         if (asText != null && isEncryptedBackup(asText)) {
