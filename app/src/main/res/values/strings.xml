@@ -1,1 +1,14 @@
-<resources><string name="app_name">Sleeve</string></resources>
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Sleeve</string>
+
+    <!-- Home-screen widget -->
+    <string name="widget_description">Your next pass, right on the home screen</string>
+    <string name="widget_empty_title">No cards yet</string>
+    <string name="widget_empty_sub">Open Sleeve to add your first pass</string>
+    <string name="widget_code_desc">Card code</string>
+    <string name="widget_open">Open Sleeve</string>
+
+    <!-- Quick Settings tile -->
+    <string name="tile_label">Sleeve</string>
+</resources>

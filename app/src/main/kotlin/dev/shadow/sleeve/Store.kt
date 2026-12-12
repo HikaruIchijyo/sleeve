@@ -28,6 +28,9 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 import java.security.SecureRandom
 
+/** A restore point recorded every time a backup is written to a folder/file. */
+data class BackupPoint(val name: String, val uri: String, val time: Long, val size: Long = 0L)
+
 /** Local JSON store. No network, no accounts. Same document shape as the Java build. */
 class Store(private val ctx: Context) {
     private val file = File(ctx.filesDir, "sleeve.json")
@@ -48,8 +51,25 @@ class Store(private val ctx: Context) {
     var showCardImages by mutableStateOf(prefs.getBoolean("showCardImages", true)); private set
     var cardBrightness by mutableStateOf(prefs.getString("cardBrightness", "medium") ?: "medium"); private set
     var expiryReminder by mutableStateOf(prefs.getBoolean("expiryReminder", true)); private set
+    var reducedMotion by mutableStateOf(prefs.getBoolean("reducedMotion", false)); private set
+    var includeSecretsInBackup by mutableStateOf(prefs.getBoolean("includeSecretsInBackup", false)); private set
+    var lowBalanceThreshold by mutableStateOf(prefs.getString("lowBalanceThreshold", "10")?.toDoubleOrNull() ?: 10.0); private set
+    var lockEnabled by mutableStateOf(prefs.getBoolean("lockEnabled", false)); private set
+    var autoLockMinutes by mutableStateOf(prefs.getInt("autoLockMinutes", 1)); private set
+    var backupHistory by mutableStateOf(emptyList<BackupPoint>()); private set
+    var pinHash by mutableStateOf(prefs.getString("pinHash", "") ?: ""); private set
+    var lastTrashed by mutableStateOf<Card?>(null); private set
 
-    init { runCatching { if (file.exists()) load(JSONObject(file.readText())) } }
+    init {
+        runCatching { if (file.exists()) load(JSONObject(file.readText())) }
+        backupHistory = runCatching {
+            val arr = JSONArray(prefs.getString("backupHistory", "[]") ?: "[]")
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                BackupPoint(o.optString("name"), o.optString("uri"), o.optLong("time"), o.optLong("size"))
+            }
+        }.getOrDefault(emptyList())
+    }
 
     private fun load(r: JSONObject, merge: Boolean = false) {
         val cs = r.optJSONArray("cards") ?: JSONArray()
@@ -60,9 +80,9 @@ class Store(private val ctx: Context) {
         folders = if (merge) folders + newFolders.filter { n -> folders.none { it.id == n.id } } else newFolders
     }
 
-    fun toJson() = JSONObject().apply {
+    fun toJson(includeSecrets: Boolean = true, list: List<Card> = cards) = JSONObject().apply {
         put("app", "Sleeve")
-        put("cards", JSONArray().also { a -> cards.forEach { a.put(it.toJson()) } })
+        put("cards", JSONArray().also { a -> list.forEach { a.put(it.toJson(includeSecrets)) } })
         put("folders", JSONArray().also { a -> folders.forEach { a.put(JSONObject().put("id", it.id).put("name", it.name)) } })
     }
 
@@ -107,6 +127,275 @@ class Store(private val ctx: Context) {
         prefs.edit().putString("backupFolderUri", backupFolderUri).apply()
     }
     fun hasBackupTarget(): Boolean = backupUri.isNotBlank() || backupFolderUri.isNotBlank()
+
+    // ---- Trash / archive ---------------------------------------------------
+
+    /** Move a card to Trash. The card and its images are kept until Trash is emptied. */
+    fun trash(id: String) {
+        val c = cards.firstOrNull { it.id == id } ?: return
+        lastTrashed = c
+        commit(cards.map { if (it.id == id) it.copy(deletedAt = System.currentTimeMillis()) else it })
+    }
+    fun restore(id: String) {
+        if (lastTrashed?.id == id) lastTrashed = null
+        commit(cards.map { if (it.id == id) it.copy(deletedAt = 0L) else it })
+    }
+    /** Puts the most recently trashed card back. Returns it, or null if there was none. */
+    fun undoTrash(): Card? {
+        val c = lastTrashed ?: return null
+        lastTrashed = null
+        commit(cards.map { if (it.id == c.id) it.copy(deletedAt = 0L) else it })
+        return c
+    }
+    /** Hides the Undo bar without restoring anything. */
+    fun dismissUndo() { lastTrashed = null }
+    fun emptyTrash() {        val ids = cards.filter { it.isTrashed }.map { it.id }
+        ids.forEach { runCatching { File(ctx.filesDir, "cards/$it").deleteRecursively() } }
+        lastTrashed = null
+        if (ids.isNotEmpty()) commit(cards.filterNot { it.isTrashed })
+    }
+    val trashedCount: Int get() = cards.count { it.isTrashed }
+    fun liveCards(): List<Card> = cards.filterNot { it.isTrashed }
+    fun trashedCards(): List<Card> = cards.filter { it.isTrashed }.sortedByDescending { it.deletedAt }
+
+    /** Write the document without triggering an automatic backup (for lightweight bookkeeping). */
+    private fun persistOnly() { runCatching { file.writeText(toJson().toString()) } }
+    private fun commitQuiet(c: List<Card>) { cards = c; persistOnly() }
+
+    // ---- Recents -----------------------------------------------------------
+
+    /** Marks a card as used (opened, code shown or copied). */
+    fun touchUsed(id: String) {
+        val c = cards.firstOrNull { it.id == id } ?: return
+        if (c.isTrashed) return
+        commitQuiet(cards.map { if (it.id == id) it.copy(lastUsed = System.currentTimeMillis()) else it })
+    }
+    fun recentCards(limit: Int = 8): List<Card> =
+        cards.filterNot { it.isTrashed }.filter { it.lastUsed > 0L }
+            .sortedByDescending { it.lastUsed }.take(limit)
+
+    // ---- Preferences added with the vault/backup work ----------------------
+
+    fun setReducedMotionEnabled(v: Boolean) { reducedMotion = v; prefs.edit().putBoolean("reducedMotion", v).apply() }
+    fun setIncludeSecretsInBackupEnabled(v: Boolean) { includeSecretsInBackup = v; prefs.edit().putBoolean("includeSecretsInBackup", v).apply() }
+    fun setLockEnabled(v: Boolean) { lockEnabled = v; prefs.edit().putBoolean("lockEnabled", v).apply() }
+    fun setAutoLockMinutes(v: Int) { autoLockMinutes = v.coerceIn(0, 120); prefs.edit().putInt("autoLockMinutes", autoLockMinutes).apply() }
+    fun setLowBalanceThreshold(v: Double) { lowBalanceThreshold = v.coerceAtLeast(0.0); prefs.edit().putString("lowBalanceThreshold", lowBalanceThreshold.toString()).apply() }
+
+    // ---- PIN / app lock ----------------------------------------------------
+
+    fun hasPin(): Boolean = pinHash.isNotBlank()
+    /** Stores a salted, iterated SHA-256 of the PIN. A blank PIN removes it. */
+    fun setPin(pin: String) {
+        if (pin.isBlank()) {
+            pinHash = ""; prefs.edit().putString("pinHash", "").apply(); return
+        }
+        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val value = Base64.encodeToString(salt, Base64.NO_WRAP) + ":" + hashPin(pin, salt)
+        pinHash = value; prefs.edit().putString("pinHash", value).apply()
+    }
+    fun verifyPin(pin: String): Boolean = runCatching {
+        val parts = pinHash.split(":", limit = 2)
+        parts.size == 2 && hashPin(pin, Base64.decode(parts[0], Base64.NO_WRAP)) == parts[1]
+    }.getOrDefault(false)
+    private fun hashPin(pin: String, salt: ByteArray): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        var h = pin.toByteArray() + salt
+        repeat(12_000) { h = md.digest(h) }
+        return h.joinToString("") { "%02x".format(it) }
+    }
+
+    // ---- Per-card lock / vault summary -------------------------------------
+
+    fun setCardLocked(id: String, locked: Boolean) {
+        val c = cards.firstOrNull { it.id == id } ?: return
+        if (c.locked == locked) return
+        upsert(c.copy(locked = locked))
+    }
+    fun toggleCardLock(id: String) {
+        val c = cards.firstOrNull { it.id == id } ?: return
+        upsert(c.copy(locked = !c.locked))
+    }
+    fun lockedCardCount(): Int = cards.count { !it.isTrashed && it.locked }
+    fun secretCardCount(): Int = cards.count { !it.isTrashed && it.hasSecrets }
+    fun secretFieldCount(): Int = cards.filterNot { it.isTrashed }.sumOf { c -> c.fields.count { it.secret && it.value.isNotBlank() } }
+    fun secretFreeCardCount(): Int = cards.count { !it.isTrashed && !it.hasSecrets && !it.locked }
+    fun claimedCards(): List<Card> = cards.filterNot { it.isTrashed }
+
+    // ---- Balance -----------------------------------------------------------
+
+    fun setCardBalance(id: String, value: Double?, currency: String? = null) {
+        val c = cards.firstOrNull { it.id == id } ?: return
+        val enabled = value != null
+        upsert(c.copy(balance = value ?: c.balance, balanceEnabled = enabled, currency = currency?.ifBlank { c.currency } ?: c.currency))
+    }
+    fun lowBalanceCards(): List<Card> = liveCards().filter { it.hasBalance && it.balance <= lowBalanceThreshold }
+
+    // ---- Code view controls ------------------------------------------------
+
+    fun setCodeView(id: String, rotate: Int? = null, invert: Boolean? = null, scale: Float? = null) {
+        val c = cards.firstOrNull { it.id == id } ?: return
+        val r = rotate?.let { ((it % 360) + 360) % 360 } ?: c.codeRotate
+        val s = (scale ?: c.codeScale).coerceIn(0.6f, 2f)
+        if (r == c.codeRotate && (invert ?: c.codeInvert) == c.codeInvert && s == c.codeScale) return
+        commitQuiet(cards.map {
+            if (it.id == id) it.copy(codeRotate = r, codeInvert = invert ?: c.codeInvert, codeScale = s) else it
+        })
+    }
+
+    // ---- Backup history / health ------------------------------------------
+
+    private fun persistBackupHistory() {
+        val arr = JSONArray()
+        backupHistory.forEach {
+            arr.put(JSONObject().put("name", it.name).put("uri", it.uri).put("time", it.time).put("size", it.size))
+        }
+        prefs.edit().putString("backupHistory", arr.toString()).apply()
+    }
+    private fun recordBackupPoint(name: String, uri: String, size: Long) {
+        if (uri.isBlank()) return
+        val point = BackupPoint(name.ifBlank { "Sleeve backup" }, uri, System.currentTimeMillis(), size)
+        backupHistory = (listOf(point) + backupHistory.filterNot { it.uri == uri }).take(20)
+        persistBackupHistory()
+    }
+    fun forgetBackupPoint(uri: String) {
+        backupHistory = backupHistory.filterNot { it.uri == uri }
+        persistBackupHistory()
+    }
+
+    data class BackupHealth(
+        val hasTarget: Boolean,
+        val reachable: Boolean,
+        val permissionLost: Boolean,
+        val ageDays: Int,
+        val ok: Boolean,
+        val label: String,
+    )
+
+    fun backupHealth(): BackupHealth {
+        val target = hasBackupTarget()
+        if (!target) return BackupHealth(false, false, false, -1, false, "No backup target set")
+        val reachable = runCatching {
+            val uri = Uri.parse(if (backupFolderUri.isNotBlank()) backupFolderUri else backupUri)
+            ctx.contentResolver.query(uri, null, null, null, null)?.use { true } ?: false
+        }.getOrDefault(false)
+        val permissionLost = !reachable
+        val ageDays = if (lastBackup <= 0L) -1 else ((System.currentTimeMillis() - lastBackup) / 86_400_000L).toInt()
+        val ok = reachable && lastBackup > 0L && ageDays <= 7
+        val label = when {
+            permissionLost -> "Backup folder permission lost"
+            lastBackup <= 0L -> "Never backed up"
+            ageDays <= 0 -> "Backed up today"
+            ageDays == 1 -> "Backed up yesterday"
+            ageDays <= 7 -> "Backed up $ageDays days ago"
+            else -> "Last backup $ageDays days ago"
+        }
+        return BackupHealth(true, reachable, permissionLost, ageDays, ok, label)
+    }
+
+    // ---- Storage -----------------------------------------------------------
+
+    data class StorageUsage(
+        val totalBytes: Long,
+        val imageCount: Int,
+        val trashBytes: Long,
+        val orphanBytes: Long,
+        val orphanFiles: List<File>,
+    ) {
+        fun readable(bytes: Long): String = when {
+            bytes >= 1_000_000_000 -> String.format(Locale.getDefault(), "%.1f GB", bytes / 1_000_000_000.0)
+            bytes >= 1_000_000 -> String.format(Locale.getDefault(), "%.1f MB", bytes / 1_000_000.0)
+            bytes >= 1_000 -> String.format(Locale.getDefault(), "%.0f kB", bytes / 1_000.0)
+            else -> "$bytes B"
+        }
+    }
+
+    fun storageUsage(): StorageUsage {
+        val root = File(ctx.filesDir, "cards")
+        var total = 0L; var count = 0
+        root.listFiles()?.forEach { dir -> dir.listFiles()?.forEach { f -> if (f.isFile) { total += f.length(); count++ } } }
+        val known = cards.flatMap { c -> c.images.map { imageFile(c.id, it).absolutePath } }.toHashSet()
+        var orphanBytes = 0L
+        val orphanFiles = mutableListOf<File>()
+        root.listFiles()?.forEach { dir -> dir.listFiles()?.forEach { f ->
+            if (f.isFile && f.absolutePath !in known) { orphanBytes += f.length(); orphanFiles += f }
+        } }
+        val trashBytes = cards.filter { it.isTrashed }.sumOf { c -> c.images.sumOf { imageFile(c.id, it).length() } }
+        return StorageUsage(total, count, trashBytes, orphanBytes, orphanFiles.sortedByDescending { it.length() })
+    }
+
+    /** Deletes image files no card references and empty card folders. */
+    fun cleanOrphans(): Int {
+        var removed = 0
+        storageUsage().orphanFiles.forEach { f -> if (runCatching { f.delete() }.getOrDefault(false)) removed++ }
+        File(ctx.filesDir, "cards").listFiles()?.forEach { d ->
+            if (d.isDirectory && (d.listFiles()?.isEmpty() ?: false)) runCatching { d.delete() }
+        }
+        return removed
+    }
+
+    /** Re-reads every image on every card and adds any codes not already on the card. */
+    fun reDetectAllImages(onProgress: (Int, Int) -> Unit = { _, _ -> }): Int {
+        val withImages = cards.filterNot { it.isTrashed }.filter { it.images.isNotEmpty() }
+        var updated = 0
+        withImages.forEachIndexed { idx, c ->
+            onProgress(idx, withImages.size)
+            var entries = c.allCodes.toMutableList()
+            var changed = false
+            c.images.forEach { name ->
+                decodeImageCodes(c.id, name).forEach { s ->
+                    if (entries.none { it.format == s.format && it.value == s.value }) {
+                        entries += CodeEntry(s.format, s.value); changed = true
+                    }
+                }
+            }
+            if (changed) { upsert(c.withCodes(entries)); updated++ }
+        }
+        onProgress(withImages.size, withImages.size)
+        return updated
+    }
+
+    /** Picks the palette way nearest to the card's front photo so the accent matches it. */
+    fun autoStyleFromPhoto(id: String): Int? {
+        val c = cards.firstOrNull { it.id == id } ?: return null
+        val img = primaryImageFile(c) ?: return null
+        val bmp = runCatching { android.graphics.BitmapFactory.decodeFile(img.path) }.getOrNull() ?: return null
+        val (r, g, b) = try { dominantColor(bmp) } finally { bmp.recycle() }
+        var best = 0; var bestD = Double.MAX_VALUE
+        Stream.Ways.forEachIndexed { i, w ->
+            val cr = (w.a.red * 255).toInt(); val cg = (w.a.green * 255).toInt(); val cb = (w.a.blue * 255).toInt()
+            val d = ((r - cr) * (r - cr) + (g - cg) * (g - cg) + (b - cb) * (b - cb)).toDouble()
+            if (d < bestD) { bestD = d; best = i }
+        }
+        upsert(c.copy(style = best))
+        return best
+    }
+
+    private fun dominantColor(bmp: Bitmap): Triple<Int, Int, Int> {
+        val w = bmp.width; val h = bmp.height
+        if (w <= 0 || h <= 0) return Triple(128, 128, 128)
+        val step = maxOf(1, minOf(w, h) / 40)
+        var rs = 0.0; var gs = 0.0; var bs = 0.0; var n = 0
+        var y = 0
+        while (y < h) {
+            var x = 0
+            while (x < w) {
+                val p = bmp.getPixel(x, y)
+                val a = android.graphics.Color.alpha(p)
+                if (a > 200) {
+                    val r = android.graphics.Color.red(p)
+                    val g = android.graphics.Color.green(p)
+                    val b = android.graphics.Color.blue(p)
+                    // Skip near-white and near-black so the accent comes from the artwork.
+                    val lum = (r * 299 + g * 587 + b * 114) / 1000
+                    if (lum in 25..235) { rs += r; gs += g; bs += b; n++ }
+                }
+                x += step
+            }
+            y += step
+        }
+        return if (n == 0) Triple(128, 128, 128) else Triple((rs / n).toInt(), (gs / n).toInt(), (bs / n).toInt())
+    }
     fun lastBackupText(): String {
         if (lastBackup <= 0L) return "Never"
         return runCatching { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()).format(Date(lastBackup)) }.getOrDefault("Never")
@@ -125,13 +414,18 @@ class Store(private val ctx: Context) {
     private fun backupBytes(): ByteArray = exportBytes()
 
     /** ZIP backup containing backup.json + all card images/PDF-page images. */
-    fun exportZipBytes(): ByteArray {
+    fun exportZipBytes(): ByteArray = zipBytesFor(cards)
+
+    /** ZIP backup containing only the given cards (selective export). */
+    fun exportZipBytesFor(ids: Set<String>): ByteArray = zipBytesFor(cards.filter { it.id in ids })
+
+    private fun zipBytesFor(list: List<Card>): ByteArray {
         val bos = ByteArrayOutputStream()
         ZipOutputStream(bos).use { z ->
             z.putNextEntry(ZipEntry("backup.json"))
-            z.write(toJson().toString(2).toByteArray())
+            z.write(toJson(includeSecretsInBackup, list).toString(2).toByteArray())
             z.closeEntry()
-            cards.forEach { c ->
+            list.forEach { c ->
                 c.images.forEach { name ->
                     val f = imageFile(c.id, name)
                     if (f.exists()) {
@@ -146,13 +440,22 @@ class Store(private val ctx: Context) {
         }
         return bos.toByteArray()
     }
+
+    /** Selective export, encrypted according to the backup settings. */
+    fun exportBytesFor(ids: Set<String>): ByteArray {
+        val plain = exportZipBytesFor(ids)
+        return if (backupEncrypted) encryptBackup(plain, backupPass()) else plain
+    }
     private fun markBackedUp() {
         lastBackup = System.currentTimeMillis()
         prefs.edit().putLong("lastBackup", lastBackup).apply()
     }
     private fun backupToUri(uri: Uri, silent: Boolean): Boolean = runCatching {
-        ctx.contentResolver.openOutputStream(uri, "wt")?.use { it.write(backupBytes()) } ?: error("no stream")
-        markBackedUp(); true
+        val bytes = backupBytes()
+        ctx.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } ?: error("no stream")
+        markBackedUp()
+        recordBackupPoint(uri.lastPathSegment ?: "Sleeve backup", uri.toString(), bytes.size.toLong())
+        true
     }.getOrElse { false }
     private fun backupToFolder(folderUri: Uri, silent: Boolean): Boolean = runCatching {
         val ext = if (backupEncrypted) "sleeve" else "zip"
@@ -160,8 +463,11 @@ class Store(private val ctx: Context) {
         val mime = if (backupEncrypted) "application/octet-stream" else "application/zip"
         val docUri = android.provider.DocumentsContract.createDocument(ctx.contentResolver, folderUri, mime, name)
             ?: error("no doc")
-        ctx.contentResolver.openOutputStream(docUri, "w")?.use { it.write(backupBytes()) } ?: error("no stream")
-        markBackedUp(); true
+        val bytes = backupBytes()
+        ctx.contentResolver.openOutputStream(docUri, "w")?.use { it.write(bytes) } ?: error("no stream")
+        markBackedUp()
+        recordBackupPoint(name, docUri.toString(), bytes.size.toLong())
+        true
     }.getOrElse { false }
 
     data class DuplicateReport(
@@ -237,6 +543,16 @@ class Store(private val ctx: Context) {
         val imageGroups = seen.values.filter { it.size > 1 }.map { it.toList() }
         return DuplicateReport(exactCardGroups, possibleCardGroups, imageGroups)
     }
+
+    /** Cards that look like the given one: same code payload, or same title+org. Used before saving. */
+    fun similarCards(candidate: Card, excludeId: String = ""): List<Card> = cards.filterNot { it.isTrashed }.filter { c ->
+        c.id != excludeId && c.id != candidate.id && (
+            (candidate.hasCode && c.hasCode && c.displayFormat == candidate.displayFormat && norm(c.displayValue) == norm(candidate.displayValue)) ||
+                (norm(candidate.title).isNotBlank() && norm(c.title) == norm(candidate.title) && norm(c.org) == norm(candidate.org))
+            )
+    }
+
+    fun folderName(id: String): String = folders.firstOrNull { it.id == id }?.name ?: "Unfiled"
 
     fun findDuplicateCards(): List<String> = duplicateReport().exactCardGroups.map { g -> "Exact duplicate: ${g.joinToString { it.title }}" } +
         duplicateReport().possibleCardGroups.map { g -> "Possible duplicate: ${g.joinToString { it.title }}" }
@@ -319,11 +635,16 @@ class Store(private val ctx: Context) {
         return removed
     }
 
-    fun sortedCards(): List<Card> = when (sortBy) {
-        "newest" -> cards.sortedByDescending { it.created }
-        "name" -> cards.sortedBy { it.title.lowercase() }
-        "favourites" -> cards.sortedWith(compareByDescending<Card> { it.favourite }.thenByDescending { it.created })
-        else -> cards
+    fun sortedCards(): List<Card> {
+        val live = cards.filterNot { it.isTrashed }
+        return when (sortBy) {
+            "newest" -> live.sortedByDescending { it.created }
+            "name" -> live.sortedBy { it.title.lowercase() }
+            "favourites" -> live.sortedWith(compareByDescending<Card> { it.favourite }.thenByDescending { it.created })
+            "recent" -> live.sortedByDescending { it.lastUsed }
+            "expiry" -> live.sortedWith(compareBy<Card> { it.expiryDays ?: Int.MAX_VALUE }.thenBy { it.title.lowercase() })
+            else -> live
+        }
     }
 
     fun imageFile(cardId: String, name: String): File = File(ctx.filesDir, "cards/$cardId/$name")

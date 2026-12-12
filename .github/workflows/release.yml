@@ -119,7 +119,14 @@ jobs:
           TAG="${{ steps.ver.outputs.tag }}"
           NAME="${{ steps.ver.outputs.name }}"
           PREV=$(git tag --sort=-v:refname | grep -E '^v[0-9]' | grep -v "^${TAG}$" | head -n1 || true)
-          NOTES=$(awk -v ver="$NAME" '/^## /{if(found) exit; if(index($0, "## " ver)==1){found=1; next}} found{print}' CHANGELOG.md | awk 'NF{p=1} p{print}' | sed '/^[[:space:]]*$/{$d;}' | awk 'NF{print; found=1; next} found{print}')
+          NOTES=$(NAME="$NAME" python3 - <<'PY'
+          import os, re, pathlib
+          ver = os.environ["NAME"]
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          m = re.search(r'^##\s+v?' + re.escape(ver) + r'\s*$\n(.*?)(?=^##\s+|\Z)', text, re.S | re.M)
+          print((m.group(1).strip() if m else ""))
+          PY
+          )
           if [ -z "$(echo "$NOTES" | tr -d '[:space:]')" ]; then NOTES="- Maintenance release."; fi
           {
             echo "body<<EOF"

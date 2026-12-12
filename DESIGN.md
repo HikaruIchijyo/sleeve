@@ -35,6 +35,13 @@ Every new screen MUST look right in: Classic + Stream, Light + Dark + AMOLED, Gl
 - **Spacing**: screen side padding 20–24dp; vertical rhythm 10–12dp between cards; card padding 16dp;
   list row padding 14–16dp; bottom inset = `LocalDockInset.current + 24.dp` on dock screens.
 - **Touch**: min 44dp targets; every icon has a `contentDescription`.
+- **Motion**: every animation must check `store.reducedMotion` and fall back to an instant change
+  (the wallet stack reveal does this). No looping or decorative motion.
+- **Accessibility**: a whole pass is one TalkBack node (`PassCard` sets a single
+  `contentDescription` of title, org, type, expiry and balance); selection uses
+  `stateDescription`, not colour alone.
+- **Lock screen / widget / tile**: they reuse Ink + Lime, the Stream gradient card and the same
+  `AppWidgetProvider` colours so they read as Sleeve outside the app.
 
 ## 4. Glass rules (important)
 Glass = translucent `surfaceContainerLow` / `surfaceContainerHighest` + lit gradient border over a
@@ -65,6 +72,10 @@ glow backdrop (`Modifier.oslerGround()`, `glowBackdrop`).
 | Progress | `ProgressRing`, `ProgressHairline` (accent colour) |
 | Navigation row | `NavRow` |
 | Empty/loading | centered `CircularProgressIndicator` or icon chip + title + body |
+| Status chip on a pass | `ExpiryChip` (amber, coral when expired), `BalanceChip` (white pill, coral when low) |
+| Selection mode | `SelectionBadge` check circle over `PassCard`; rows use `stateDescription = "Selected" / "Not selected"` |
+| Section heading on the wallet | `HomeSectionTitle` (Recently used, Expiring soon, Low balance) |
+| Code rendering | `CodeFoot` — always white with quiet zone; honours `codeRotate`, `codeScale`, `codeInvert` |
 | Bottom nav | `OslerDock` (5 destinations; icon-only lime circle in Stream) |
 | Hero (Home, bank page) | glow backdrop + `displaySmall` title + one lime pill CTA |
 

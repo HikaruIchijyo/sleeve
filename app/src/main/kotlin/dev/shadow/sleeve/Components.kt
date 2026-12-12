@@ -18,7 +18,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -57,8 +60,15 @@ fun PassCard(card: Card, modifier: Modifier = Modifier, foot: Boolean = false, i
     val w = Stream.Ways[card.style.coerceIn(0, 7)]
     val shape = RoundedCornerShape(26.dp)
     val bmp = remember(imageFile?.path, card.id) { imageFile?.takeIf { it.exists() }?.let { runCatching { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }.getOrNull() } }
+    val desc = buildString {
+        append(card.title.ifBlank { card.org.ifBlank { "Pass" } })
+        if (card.org.isNotBlank() && card.org != card.title) append(", ").append(card.org)
+        if (card.type.isNotBlank()) append(", ").append(card.type)
+        card.expiryLabel?.let { append(", ").append(it) }
+        if (card.hasBalance) append(", balance ").append(card.balanceText())
+    }
     Column(
-        modifier.clip(shape).then(if (bmp == null) Modifier.background(Brush.linearGradient(listOf(w.a, w.b))) else Modifier.background(Color(0xFF16181D)))
+        modifier.semantics { contentDescription = desc }.clip(shape).then(if (bmp == null) Modifier.background(Brush.linearGradient(listOf(w.a, w.b))) else Modifier.background(Color(0xFF16181D)))
             .border(1.dp, Brush.verticalGradient(listOf(Color(0x40FFFFFF), Color(0x0AFFFFFF))), shape)
             .let {
                 when {
@@ -84,6 +94,13 @@ fun PassCard(card: Card, modifier: Modifier = Modifier, foot: Boolean = false, i
                     if (card.org.isNotBlank()) Text(card.title, color = if (bmp != null) Color.White else w.text, style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
                     val sub = when { card.hasCode -> card.formatLabel; card.images.isNotEmpty() -> "${card.images.size} photo${if (card.images.size == 1) "" else "s"}"; else -> "No code" }
                     Text(sub, color = if (bmp != null) Color(0xE6FFFFFF) else w.sub, style = androidx.compose.material3.MaterialTheme.typography.bodyMedium)
+                    if (card.expiryLabel != null || card.hasBalance) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (card.expiryLabel != null) ExpiryChip(card)
+                            if (card.hasBalance) BalanceChip(card)
+                        }
+                    }
                 }
             }
         }
@@ -122,10 +139,60 @@ fun CodeFoot(card: Card, modifier: Modifier = Modifier) {
     val d = LocalDensity.current
     val wPx = with(d) { 320.dp.roundToPx() }; val hPx = with(d) { (if (sq) 320 else 130).dp.roundToPx() }
     val img = remember(value, format) { Barcode.render(value, format, wPx, hPx) }
+    val invertFilter = remember {
+        ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
+            -1f, 0f, 0f, 0f, 255f,
+            0f, -1f, 0f, 0f, 255f,
+            0f, 0f, -1f, 0f, 255f,
+            0f, 0f, 0f, 1f, 0f,
+        )))
+    }
     Box(modifier.fillMaxWidth().background(Color.White).padding(16.dp), Alignment.Center) {
-        if (img != null) Image(img, "${card.formatLabel} code for ${card.title}", Modifier.height(if (sq) 220.dp else 110.dp).fillMaxWidth(), contentScale = ContentScale.Fit)
+        if (img != null) Image(
+            img, "${card.formatLabel} code for ${card.title}",
+            Modifier.height(if (sq) 220.dp else 110.dp).fillMaxWidth()
+                .graphicsLayer(
+                    rotationZ = card.codeRotate.toFloat(),
+                    scaleX = card.codeScale,
+                    scaleY = card.codeScale,
+                ),
+            contentScale = ContentScale.Fit,
+            colorFilter = if (card.codeInvert) invertFilter else null,
+        )
         else Text("This code can't be drawn", color = Color.Black, textAlign = TextAlign.Center)
     }
+}
+
+/** Small status chip for cards that are expired or running out. */
+@Composable
+fun ExpiryChip(card: Card, modifier: Modifier = Modifier) {
+    val label = card.expiryLabel ?: return
+    val bg = if (card.isExpired) Stream.Coral else Color(0xFFFFC24A)
+    Box(modifier.clip(CircleShape).background(bg).padding(horizontal = 10.dp, vertical = 4.dp), Alignment.Center) {
+        Text(label, style = androidx.compose.material3.MaterialTheme.typography.bodySmall, color = Color(0xFF14150F))
+    }
+}
+
+/** Balance pill for gift/store cards, coral when it is below the threshold. */
+@Composable
+fun BalanceChip(card: Card, low: Boolean = false, modifier: Modifier = Modifier) {
+    if (!card.hasBalance) return
+    val bg = if (low) Stream.Coral else Color(0xCCFFFFFF)
+    Box(modifier.clip(CircleShape).background(bg).padding(horizontal = 10.dp, vertical = 4.dp), Alignment.Center) {
+        Text(card.balanceText(), style = androidx.compose.material3.MaterialTheme.typography.bodySmall, color = Color(0xFF14150F))
+    }
+}
+
+/** Check circle drawn over a card while the wallet is in selection mode. */
+@Composable
+fun SelectionBadge(selected: Boolean, modifier: Modifier = Modifier) {
+    Box(
+        modifier.size(30.dp).clip(CircleShape)
+            .background(if (selected) Stream.Lime else Color(0xB3000000))
+            .border(1.5.dp, if (selected) Stream.Lime else Color(0xCCFFFFFF), CircleShape)
+            .semantics { contentDescription = if (selected) "Selected" else "Not selected" },
+        Alignment.Center,
+    ) { if (selected) Text("✓", color = Stream.OnLime, style = androidx.compose.material3.MaterialTheme.typography.titleMedium) }
 }
 
 @Composable

@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.1.20
+
+A large wallet upgrade: organisation, safety and everyday speed.
+
+- **Trash & undo:** deleting a card moves it to Trash with an Undo snackbar; Trash can restore cards or be emptied from the home screen, and empty state is shown.
+- **Recents & sections:** the home screen shows *Recently used*, *Expiring soon* and *Low balance* rows above *All passes*.
+- **Expiry awareness:** cards now show expiry chips (soon/expired) and warn before they lapse.
+- **Search & filters:** search names, notes and code values; filter by favourites, expiring, photos, balance and folders.
+- **Duplicate warnings:** the editor warns when a new card looks like an existing one; maintenance tools merge or remove exact duplicates and duplicate images.
+- **Multi-select:** long-press to select many cards and favourite, move, export or trash them together.
+- **Code view controls:** rotate, scale and invert a barcode to fit awkward scanners; the code view honours reduced motion.
+- **Share target:** share a photo or PDF *to* Sleeve to start a new card; share a card as text, PNG or PDF from its detail screen.
+- **Per-card shortcut:** pin any card to the home screen; opening the shortcut jumps straight to that card.
+- **App lock:** PIN or device lock for the whole app, with an auto-lock delay.
+- **Per-card lock, masked secrets and vault summary:** lock individual cards, hide secret fields behind Show/Hide, and see lock/secret counts in Settings.
+- **Home screen widget & Quick Settings tile:** a resizable widget showing the next expiring card, plus a tile that opens Sleeve.
+- **Templates & custom fields:** start a card from 10 templates; add custom fields, optionally secret.
+- **Balance tracking:** record gift/store balances, flag low balances, and show them on cards.
+- **Auto colour from photo:** pick a card's colour way from its photo.
+- **Re-detect all:** rescan every stored photo for codes in one action.
+- **Backup history & health:** restore points, a backup health line (target reachable/fresh), selective export by folder or card, and orphan/storage cleanup.
+- **Privacy & accessibility:** reduced motion, TalkBack descriptions on icon-only controls, empty states, and secrets kept local.
+
 ## v0.1.19
 
 - **Build fix:** fixed crop editor compile issues (gesture API + crop init order) so v0.1.18 features ship in CI.

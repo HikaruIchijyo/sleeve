@@ -26,36 +26,46 @@ No account. No tracking. No network.
 
 ### Wallet
 - Store loyalty, gift, ticket, boarding, membership, transit, ID, vehicle, and passport cards.
-- Fast search, favourites, folders, and manual/newest/name sorting.
+- Fast search, favourites, folders, and manual/newest/name/recent sorting.
 - Multiple view styles: **Apple Wallet-style stack**, **Cards**, **Grid**, and **List**.
 - Photo-front cards for IDs/vehicle cards (no more blank placeholders).
+- Recently used, expiring-soon and low-balance sections on the home screen.
+- Trash with undo, plus multi-select to favourite, move, export or delete many cards.
+- Expiry chips and optional expiry reminders.
+- Balance tracking for gift and store cards.
 
 ### Codes & scanning
 - Live camera scan (CameraX + ZXing) with automatic QR/barcode detection.
 - Scan from an existing photo to autofill code value and format.
 - Supports QR, Code 128, EAN-13, Code 39, PDF417, Aztec, Data Matrix, and UPC-A.
-- Full-screen code view with max brightness for easy scanning.
+- Full-screen code view with max brightness; rotate, scale or invert a code for awkward scanners.
+- Share a card as text, PNG or PDF; pin a card to the home screen as a shortcut.
+- Re-detect codes across all stored photos in one action.
 
 ### Photos & documents
 - Attach photos for cards without codes (ID/passport/vehicle cards).
 - Camera capture from the editor with best-effort on-device auto-crop.
 - Import PDF pages as card images (on-device rendering).
 - Full-screen photo viewer with manual crop/rotate and reorder (front/back).
+- Auto-pick a card's colour way from its photo.
 
 ### Import & backup
 - Import Apple Wallet `.pkpass` files.
 - Import OSS Card Wallet / OSS-DocumentScanner backup `.zip` files.
-- Manual JSON export/import.
-- Auto backup to a selected JSON file or SAF folder, with backup status.
+- Manual JSON export/import, plus selective export by folder or card.
+- Auto backup to a selected JSON file or SAF folder, with backup health and restore points.
 - Optional encrypted backups (AES-256-GCM, password-based).
 - Import mode: merge or replace duplicates.
+- Duplicate detection and storage cleanup (unused files, empty trash).
 
 ### Privacy & appearance
-- 100% offline local storage.
+- 100% offline local storage. No accounts, cloud sync or network access.
 - Screenshot/recents preview protection.
-- True black (AMOLED) option.
+- App lock with a PIN or device screen lock, plus an auto-lock delay.
+- Per-card lock and masked secret fields; vault summary in Settings.
+- True black (AMOLED) option, reduced-motion setting and TalkBack descriptions.
 - Material You themed launcher icon (Android 13+).
-- Stream-inspired dark UI.
+- Stream-inspired dark UI with optional home-screen widget and Quick Settings tile.
 - Sectioned settings (Appearance, Security, Backup, About).
 
 ## Download

@@ -1,6 +1,7 @@
 package dev.shadow.sleeve
 
 import android.app.Activity
+import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -11,10 +12,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -37,6 +43,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.clickable
@@ -64,81 +73,260 @@ fun WalletScreen(store: Store, onOpen: (Card) -> Unit) {
     var q by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("all") }
     var newFolder by remember { mutableStateOf(false) }
-    var moveCard by remember { mutableStateOf<Card?>(null) }
-    val list = store.sortedCards().filter {
-        (filter == "all" || (filter == "fav" && it.favourite) || it.folderId == filter) && (q.isBlank() || it.matches(q))
+    var selecting by remember { mutableStateOf(false) }
+    var showTrash by remember { mutableStateOf(false) }
+    var showMoveTo by remember { mutableStateOf(false) }
+    val selected = remember { mutableStateListOf<String>() }
+    val ctx = LocalContext.current
+    val listScope = rememberCoroutineScope()
+
+    fun closeSelection() { selecting = false; selected.clear() }
+    fun toggle(id: String) { if (id in selected) selected.remove(id) else selected.add(id) }
+
+    val all = store.sortedCards()
+    val list = all.filter { c ->
+        val basic = when {
+            filter == "all" -> true
+            filter == "fav" -> c.favourite
+            filter.startsWith("folder:") -> c.folderId == filter.removePrefix("folder:")
+            filter == "expiring" -> c.isExpiringSoon || c.isExpired
+            filter == "photos" -> c.images.isNotEmpty()
+            filter == "balance" -> c.hasBalance
+            else -> true
+        }
+        basic && (q.isBlank() || c.matches(q))
     }
-    Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 22.dp)) {
-        Spacer(Modifier.height(16.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column { Text("Sleeve", style = T.bodySmall); Text("Your passes", style = T.displaySmall) }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("stack" to "▥", "cards" to "▢", "grid" to "▦", "list" to "≡").forEach { (k, g) ->
-                    val on = store.viewStyle == k
-                    Box(Modifier.size(38.dp).clip(CircleShape).then(if (on) Modifier.background(Stream.Lime) else Modifier.glass(CircleShape)).clickable { store.setViewStylePref(k) }, Alignment.Center) {
-                        Text(g, color = if (on) Stream.OnLime else Stream.Muted, style = T.labelLarge)
+    val recents = store.recentCards(10)
+    val expiringSoon = all.filter { it.isExpiringSoon || it.isExpired }.sortedBy { it.expiryDays ?: Int.MAX_VALUE }
+    val lowBalance = all.filter { it.hasBalance && it.balance <= store.lowBalanceThreshold }
+    val showHomeExtras = filter == "all" && q.isBlank() && !selecting
+
+    val exportSelected = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null && selected.isNotEmpty()) {
+            val ids = selected.toSet()
+            val bytes = store.exportBytesFor(ids)
+            listScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { ctx.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } }
+            }
+            closeSelection()
+        }
+    }
+
+    val selectedCards = all.filter { it.id in selected }
+
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 22.dp)) {
+            Spacer(Modifier.height(16.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column {
+                    Text(if (selecting) "${selected.size} selected" else "Sleeve", style = T.bodySmall)
+                    Text(if (selecting) "Choose an action" else "Your passes", style = T.displaySmall)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (selecting) {
+                        RoundBtn("✕", "Cancel selection") { closeSelection() }
+                        RoundBtn("✓", "Select all") {
+                            if (selected.size == list.size) selected.clear() else { selected.clear(); selected.addAll(list.map { it.id }) }
+                        }
+                    } else {
+                        listOf("stack" to "▥", "cards" to "▢", "grid" to "▦", "list" to "≡").forEach { (k, g) ->
+                            val on = store.viewStyle == k
+                            val desc = when (k) { "stack" -> "Stack view"; "cards" -> "Card view"; "grid" -> "Grid view"; else -> "List view" }
+                            Box(Modifier.size(38.dp).clip(CircleShape).then(if (on) Modifier.background(Stream.Lime) else Modifier.glass(CircleShape)).clickable { store.setViewStylePref(k) }.semantics { contentDescription = desc }, Alignment.Center) {
+                                Text(g, color = if (on) Stream.OnLime else Stream.Muted, style = T.labelLarge)
+                            }
+                        }
                     }
                 }
             }
-        }
-        Spacer(Modifier.height(16.dp))
-        BasicTextField(
-            q, { q = it }, singleLine = true, textStyle = T.bodyLarge, cursorBrush = SolidColor(Stream.Lime),
-            modifier = Modifier.fillMaxWidth().glass(CircleShape).padding(horizontal = 20.dp, vertical = 14.dp),
-            decorationBox = { inner -> Box { if (q.isEmpty()) Text("Search passes, places, codes", style = T.bodySmall); inner() } },
-        )
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip("All", filter == "all") { filter = "all" }
-            Chip("Favourites", filter == "fav") { filter = "fav" }
-            store.folders.forEach { f -> Chip(f.name, filter == f.id) { filter = f.id } }
-            Chip("+ Folder", false) { newFolder = true }
-        }
-        Spacer(Modifier.height(16.dp))
-        if (list.isEmpty()) {
-            Box(Modifier.fillMaxSize().padding(bottom = 120.dp), Alignment.Center) {
-                Text(if (store.cards.isEmpty()) "No passes yet. Tap + to add your first card." else "Nothing matches. Try another search.", style = T.bodySmall)
+            Spacer(Modifier.height(16.dp))
+            BasicTextField(
+                q, { q = it }, singleLine = true, textStyle = T.bodyLarge, cursorBrush = SolidColor(Stream.Lime),
+                modifier = Modifier.fillMaxWidth().glass(CircleShape).padding(horizontal = 20.dp, vertical = 14.dp).semantics { contentDescription = "Search passes" },
+                decorationBox = { inner -> Box { if (q.isEmpty()) Text("Search names, notes, code values", style = T.bodySmall); inner() } },
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip("All", filter == "all") { filter = "all" }
+                Chip("Favourites", filter == "fav") { filter = "fav" }
+                Chip("Expiring", filter == "expiring") { filter = "expiring" }
+                if (store.trashedCount > 0) Chip("Trash (${store.trashedCount})", false) { showTrash = true }
+                store.folders.forEach { f -> Chip(f.name, filter == "folder:${f.id}") { filter = "folder:${f.id}" } }
+                Chip("Photos", filter == "photos") { filter = "photos" }
+                Chip("Balance", filter == "balance") { filter = "balance" }
+                Chip("Folder", false) { newFolder = true }
             }
-        } else LazyColumn(contentPadding = PaddingValues(bottom = 130.dp), verticalArrangement = Arrangement.spacedBy(if (store.viewStyle == "grid") 10.dp else 12.dp)) {
-            when (store.viewStyle) {
-                "stack" -> {
-                    item(key = "stack") {
-                        val peek = 84.dp
-                        val cardH = 220.dp
-                        val totalH = cardH + peek * (list.size - 1).coerceAtLeast(0)
-                        Box(Modifier.fillMaxWidth().height(totalH)) {
-                            list.forEachIndexed { idx, c ->
-                                Box(Modifier.fillMaxWidth().padding(top = peek * idx)) {
-                                    PassCard(c, Modifier.fillMaxWidth(), imageFile = store.frontImageFile(c), onLongClick = { moveCard = c }) { onOpen(c) }
+            Spacer(Modifier.height(16.dp))
+            if (list.isEmpty() && !showHomeExtras) {
+                Box(Modifier.fillMaxSize().padding(bottom = 120.dp), Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(if (store.cards.isEmpty()) "No passes yet" else "Nothing matches", style = T.titleMedium)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            if (store.cards.isEmpty()) "Tap + to add your first card, or share a photo or PDF to Sleeve."
+                            else "Try another search or filter.",
+                            style = T.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                    }
+                }
+            } else LazyColumn(contentPadding = PaddingValues(bottom = if (selecting) 190.dp else 130.dp), verticalArrangement = Arrangement.spacedBy(if (store.viewStyle == "grid") 10.dp else 12.dp)) {
+                if (store.cards.isEmpty() && showHomeExtras) {
+                    item(key = "first-run") {
+                        Column(Modifier.fillMaxWidth().glass().padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Welcome to Sleeve", style = T.titleLarge)
+                            Text("Add a loyalty card, ticket or pass with +. You can also share a photo or PDF from another app straight into Sleeve.", style = T.bodySmall)
+                        }
+                    }
+                }
+                if (showHomeExtras && recents.isNotEmpty() && store.sortBy != "recent") {
+                    item(key = "recent-title") { HomeSectionTitle("Recently used") }
+                    item(key = "recent-row") {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(recents, key = { it.id }) { c ->
+                                Box(Modifier.width(236.dp)) {
+                                    CardRow(c, store.frontImageFile(c), onLongClick = { selecting = true; toggle(c.id) }) {
+                                        store.touchUsed(c.id); onOpen(c)
+                                    }
                                 }
                             }
                         }
                     }
                 }
-                "grid" -> {
-                    val rows = list.chunked(2)
-                    itemsIndexed(rows, key = { _, row -> row.joinToString("|") { it.id } }) { _, row ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            row.forEach { c ->
-                                PassCard(c, Modifier.weight(1f), imageFile = store.frontImageFile(c), onLongClick = { moveCard = c }) { onOpen(c) }
+                if (showHomeExtras && expiringSoon.isNotEmpty()) {
+                    item(key = "expiring-title") { HomeSectionTitle("Expiring soon") }
+                    item(key = "expiring-row") {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(expiringSoon, key = { "exp-" + it.id }) { c ->
+                                Box(Modifier.width(206.dp)) {
+                                    PassCard(c, Modifier.fillMaxWidth(), imageFile = store.frontImageFile(c), onLongClick = { selecting = true; toggle(c.id) }) {
+                                        store.touchUsed(c.id); onOpen(c)
+                                    }
+                                }
                             }
-                            if (row.size == 1) Spacer(Modifier.weight(1f))
                         }
                     }
                 }
-                "list" -> {
-                    itemsIndexed(list, key = { _, c -> c.id }) { _, c ->
-                        CardRow(c, store.frontImageFile(c), onLongClick = { moveCard = c }) { onOpen(c) }
+                if (showHomeExtras && lowBalance.isNotEmpty()) {
+                    item(key = "balance-title") { HomeSectionTitle("Low balance") }
+                    item(key = "balance-row") {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(lowBalance, key = { "bal-" + it.id }) { c ->
+                                Box(Modifier.width(206.dp)) {
+                                    PassCard(c, Modifier.fillMaxWidth(), imageFile = store.frontImageFile(c), onLongClick = { selecting = true; toggle(c.id) }) {
+                                        store.touchUsed(c.id); onOpen(c)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-                else -> {
-                    itemsIndexed(list, key = { _, c -> c.id }) { _, c ->
-                        PassCard(c, Modifier.fillMaxWidth(), imageFile = store.frontImageFile(c), onLongClick = { moveCard = c }) { onOpen(c) }
+                if (showHomeExtras && recents.isNotEmpty()) item(key = "all-title") { HomeSectionTitle("All passes") }
+                when (store.viewStyle) {
+                    "stack" -> {
+                        item(key = "stack") {
+                            val peek = 84.dp
+                            val cardH = 220.dp
+                            val totalH = cardH + peek * (list.size - 1).coerceAtLeast(0)
+                            Box(Modifier.fillMaxWidth().height(totalH)) {
+                                list.forEachIndexed { idx, c ->
+                                    val reveal = remember(c.id, store.reducedMotion) { Animatable(if (store.reducedMotion) 1f else 0f) }
+                                    LaunchedEffect(c.id, store.reducedMotion) {
+                                        if (store.reducedMotion) reveal.snapTo(1f)
+                                        else reveal.animateTo(1f, tween(durationMillis = 320, delayMillis = idx * 55))
+                                    }
+                                    Box(Modifier.fillMaxWidth().padding(top = peek * idx).graphicsLayer {
+                                        alpha = reveal.value
+                                        translationY = (1f - reveal.value) * 46f
+                                    }) {
+                                        SelectablePass(c, store, selecting, c.id in selected, Modifier.fillMaxWidth(),
+                                            onOpen = { store.touchUsed(c.id); onOpen(c) },
+                                            onLong = { selecting = true; toggle(c.id) },
+                                            onSelect = { toggle(c.id) })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    "grid" -> {
+                        val rows = list.chunked(2)
+                        itemsIndexed(rows, key = { _, row -> row.joinToString("|") { it.id } }) { _, row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                row.forEach { c ->
+                                    SelectablePass(c, store, selecting, c.id in selected, Modifier.weight(1f),
+                                        onOpen = { store.touchUsed(c.id); onOpen(c) },
+                                        onLong = { selecting = true; toggle(c.id) },
+                                        onSelect = { toggle(c.id) })
+                                }
+                                if (row.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                    "list" -> {
+                        itemsIndexed(list, key = { _, c -> c.id }) { _, c ->
+                            Box {
+                                CardRow(c, store.frontImageFile(c), onLongClick = { if (selecting) toggle(c.id) else { selecting = true; toggle(c.id) } }) {
+                                    if (selecting) toggle(c.id) else { store.touchUsed(c.id); onOpen(c) }
+                                }
+                                if (selecting) SelectionBadge(c.id in selected, Modifier.align(Alignment.TopStart).padding(8.dp))
+                            }
+                        }
+                    }
+                    else -> {
+                        itemsIndexed(list, key = { _, c -> c.id }) { _, c ->
+                            SelectablePass(c, store, selecting, c.id in selected, Modifier.fillMaxWidth(),
+                                onOpen = { store.touchUsed(c.id); onOpen(c) },
+                                onLong = { selecting = true; toggle(c.id) },
+                                onSelect = { toggle(c.id) })
+                        }
                     }
                 }
             }
         }
+
+        if (selecting) {
+            Column(
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 96.dp, start = 16.dp, end = 16.dp)
+                    .clip(RoundedCornerShape(24.dp)).background(Color(0xF2181B21)).border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(24.dp))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill("Favourite", false, Modifier.weight(1f)) {
+                        val makeFav = selectedCards.any { !it.favourite }
+                        selectedCards.forEach { if (it.favourite != makeFav) store.toggleFav(it) }
+                    }
+                    Pill("Move", false, Modifier.weight(1f)) { showMoveTo = true }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill("Export", false, Modifier.weight(1f)) { exportSelected.launch("sleeve-selected.zip") }
+                    Pill("Trash", false, Modifier.weight(1f)) {
+                        selected.toList().forEach { store.trash(it) }
+                        closeSelection()
+                    }
+                }
+            }
+        }
+
+        val undoCard = store.lastTrashed
+        LaunchedEffect(undoCard?.id) {
+            if (undoCard != null) {
+                kotlinx.coroutines.delay(6000)
+                if (store.lastTrashed?.id == undoCard.id) store.dismissUndo()
+            }
+        }
+        if (undoCard != null && !selecting) {
+            Row(
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 96.dp, start = 16.dp, end = 16.dp)
+                    .clip(CircleShape).background(Color(0xF220242B)).border(1.dp, Color(0x33FFFFFF), CircleShape)
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Moved “${undoCard.title.take(22)}” to Trash", style = T.bodySmall, modifier = Modifier.weight(1f))
+                Text("Undo", color = Stream.Lime, style = T.labelLarge, modifier = Modifier.clickable { store.undoTrash() }.padding(start = 12.dp))
+            }
+        }
     }
+
     if (newFolder) {
         var name by remember { mutableStateOf("") }
         AlertDialog(
@@ -149,23 +337,79 @@ fun WalletScreen(store: Store, onOpen: (Card) -> Unit) {
             dismissButton = { TextButton({ newFolder = false }) { Text("Cancel", color = Stream.Muted) } },
         )
     }
-    val mc = moveCard
-    if (mc != null) {
+
+    if (showMoveTo) {
         AlertDialog(
-            onDismissRequest = { moveCard = null }, containerColor = Color(0xFF1B1E24),
-            title = { Text("Move card", style = T.titleLarge) },
-            text = { Text("Move ${mc.title} up or down in the list. (Card order will switch to Manual.)", style = T.bodyMedium) },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton({ store.move(mc.id, -1); moveCard = null }) { Text("Move up", color = Stream.Lime) }
-                    TextButton({ store.move(mc.id, 1); moveCard = null }) { Text("Move down", color = Stream.Lime) }
+            onDismissRequest = { showMoveTo = false }, containerColor = Color(0xFF1B1E24),
+            title = { Text("Move to folder", style = T.titleLarge) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("${selected.size} card(s) will move.", style = T.bodySmall)
+                    if (store.folders.isEmpty()) Text("No folders yet. Create one from the home chips first.", style = T.bodySmall)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Chip("None", false) {
+                            selectedCards.forEach { store.upsert(it.copy(folderId = "")) }
+                            closeSelection(); showMoveTo = false
+                        }
+                        store.folders.forEach { f ->
+                            Chip(f.name, false) {
+                                selectedCards.forEach { store.upsert(it.copy(folderId = f.id)) }
+                                closeSelection(); showMoveTo = false
+                            }
+                        }
+                    }
                 }
             },
-            dismissButton = { TextButton({ moveCard = null }) { Text("Cancel", color = Stream.Muted) } }
+            confirmButton = {},
+            dismissButton = { TextButton({ showMoveTo = false }) { Text("Cancel", color = Stream.Muted) } },
+        )
+    }
+
+    if (showTrash) {
+        AlertDialog(
+            onDismissRequest = { showTrash = false }, containerColor = Color(0xFF1B1E24),
+            title = { Text("Trash", style = T.titleLarge) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val trashed = store.trashedCards()
+                    if (trashed.isEmpty()) Text("Trash is empty.", style = T.bodySmall)
+                    trashed.take(8).forEach { c ->
+                        Row(Modifier.fillMaxWidth().glass().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(c.title.ifBlank { "Card" }, style = T.bodyMedium, modifier = Modifier.weight(1f))
+                            Text("Restore", color = Stream.Lime, style = T.bodySmall, modifier = Modifier.clickable { store.restore(c.id) }.padding(start = 10.dp))
+                        }
+                    }
+                    if (trashed.size > 8) Text("+${trashed.size - 8} more", style = T.bodySmall)
+                }
+            },
+            confirmButton = {
+                if (store.trashedCount > 0) TextButton({ store.emptyTrash(); showTrash = false }) { Text("Empty Trash", color = Stream.Coral) }
+            },
+            dismissButton = { TextButton({ showTrash = false }) { Text("Close", color = Stream.Muted) } },
         )
     }
 }
 
+@Composable
+private fun HomeSectionTitle(text: String) {
+    Text(text, style = T.titleMedium, modifier = Modifier.padding(top = 4.dp, start = 2.dp))
+}
+
+@Composable
+private fun SelectablePass(
+    card: Card, store: Store, selecting: Boolean, selected: Boolean,
+    modifier: Modifier = Modifier,
+    onOpen: () -> Unit, onLong: () -> Unit, onSelect: () -> Unit,
+) {
+    Box(modifier.then(if (selecting) Modifier.semantics { stateDescription = if (selected) "Selected" else "Not selected" } else Modifier)) {
+        PassCard(
+            card, Modifier.fillMaxWidth(), imageFile = store.frontImageFile(card),
+            onLongClick = { if (selecting) onSelect() else onLong() },
+            onClick = { if (selecting) onSelect() else onOpen() },
+        )
+        if (selecting) SelectionBadge(selected, Modifier.align(Alignment.TopEnd).padding(12.dp))
+    }
+}
 
 private data class CodePickState(val title: String, val found: List<Barcode.Scanned>, val onPick: (Barcode.Scanned) -> Unit, val onKeepAll: (() -> Unit)? = null, val onCancel: () -> Unit)
 
@@ -210,6 +454,39 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
     var actionMsg by remember { mutableStateOf("") }
     var codePick by remember { mutableStateOf<CodePickState?>(null) }
     var scanBusy by remember { mutableStateOf(false) }
+    var showBalance by remember { mutableStateOf(false) }
+    var showPinAsk by remember { mutableStateOf(false) }
+    var pendingUnlock by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var pinTry by remember { mutableStateOf("") }
+    var pinErr by remember { mutableStateOf("") }
+    var revealed by remember(card.id) { mutableStateOf(false) }
+    var bodyUnlocked by remember(card.id) { mutableStateOf(!card.locked) }
+    val codeHidden = card.locked && store.hasPin() && !bodyUnlocked
+
+    fun askPinThen(action: () -> Unit) {
+        if (!store.hasPin()) { action(); return }
+        pinTry = ""; pinErr = ""; pendingUnlock = action; showPinAsk = true
+    }
+
+    val credentialLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == Activity.RESULT_OK) { pendingUnlock?.invoke() } else { actionMsg = "Card stays locked" }
+        pendingUnlock = null
+    }
+    /** Runs [action] once the per-card lock is satisfied. Falls back to PIN, then device lock. */
+    fun withUnlock(action: () -> Unit) {
+        if (!card.locked) { bodyUnlocked = true; action(); return }
+        if (store.hasPin()) { askPinThen { bodyUnlocked = true; action() }; return }
+        val km = ctx.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        val intent = runCatching { km.createConfirmDeviceCredentialIntent("Unlock card", "Confirm it's you to view this card") }.getOrNull()
+        if (intent != null) {
+            pendingUnlock = { bodyUnlocked = true; action() }
+            runCatching { credentialLauncher.launch(intent) }.onFailure { bodyUnlocked = true; action() }
+        } else {
+            bodyUnlocked = true; actionMsg = "No PIN or device lock set — add one in Settings › Security."
+        }
+    }
+
+    LaunchedEffect(card.id) { store.touchUsed(card.id) }
 
     fun runDetect(force: Boolean = false) {
         if (card.images.isEmpty() || scanBusy) return
@@ -255,6 +532,17 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
         Spacer(Modifier.height(20.dp))
         PassCard(card, Modifier.fillMaxWidth(), foot = false, imageFile = store.frontImageFile(card))
 
+        val bodyVisible = !card.locked || bodyUnlocked
+        if (card.locked && !bodyUnlocked) {
+            Spacer(Modifier.height(14.dp))
+            Column(Modifier.fillMaxWidth().glass().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("🔒 Locked card", style = T.titleMedium)
+                Text("Details, code and secret fields stay hidden until you unlock.", style = T.bodySmall)
+                Pill("Unlock", true) { withUnlock { } }
+            }
+        }
+
+        if (bodyVisible) {
         if (card.images.isNotEmpty()) {
             Spacer(Modifier.height(16.dp))
             Column(Modifier.fillMaxWidth().glass().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -325,9 +613,45 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
         Column(Modifier.fillMaxWidth().glass().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Type", style = T.bodySmall); Text(card.type, style = T.bodyMedium) }
             if (card.expiry.isNotBlank()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Expires", style = T.bodySmall); Text(card.expiry, style = T.bodyMedium) }
-            if (card.hasCode) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Number", style = T.bodySmall); Text(card.value, style = T.bodyMedium) }
-            card.fields.forEach { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(it.label, style = T.bodySmall); Text(it.value, style = T.bodyMedium) } }
+            if (card.hasBalance) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Balance", style = T.bodySmall); Text(card.balanceText(), style = T.bodyMedium, color = if (card.balance <= store.lowBalanceThreshold) Stream.Coral else Stream.Text) }
+            if (card.hasCode) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Number", style = T.bodySmall); Text(card.displayValue, style = T.bodyMedium) }
+            card.fields.forEach { f ->
+                val masked = f.secret && !revealed
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(f.label, style = T.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(if (masked) "••••••" else f.value, style = T.bodyMedium)
+                        if (f.secret) Text(if (masked) "Show" else "Hide", style = T.bodySmall, color = Stream.Lime, modifier = Modifier.clickable { if (!revealed) withUnlock { revealed = true } else revealed = false })
+                    }
+                }
+            }
             if (card.notes.isNotBlank()) Text(card.notes, style = T.bodyMedium)
+            if (card.fields.any { it.secret } && !revealed) Text("Secret fields are masked.", style = T.bodySmall, color = Stream.Muted)
+        }
+
+        if (card.hasCode) {
+            Spacer(Modifier.height(16.dp))
+            Column(Modifier.fillMaxWidth().glass().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Code view", style = T.titleMedium)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Rotation", style = T.bodySmall); Text("${card.codeRotate}°", style = T.bodySmall, color = Stream.Lime)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0, 90, 180, 270).forEach { r -> Chip("$r°", card.codeRotate == r) { store.setCodeView(card.id, rotate = r) } }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Size", style = T.bodySmall); Text("${(card.codeScale * 100).toInt()}%", style = T.bodySmall, color = Stream.Lime)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("Smaller", false) { store.setCodeView(card.id, scale = (card.codeScale - 0.1f)) }
+                    Chip("Reset", card.codeScale == 1f) { store.setCodeView(card.id, scale = 1f) }
+                    Chip("Bigger", false) { store.setCodeView(card.id, scale = (card.codeScale + 0.1f)) }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Invert colours", style = T.bodySmall)
+                    Switch(checked = card.codeInvert, onCheckedChange = { store.setCodeView(card.id, invert = it) })
+                }
+            }
         }
         Spacer(Modifier.height(18.dp))
         var showShare by remember { mutableStateOf(false) }
@@ -335,14 +659,26 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
             Pill("Edit", onClick = onEdit)
             if (card.hasCode) Pill("Copy number", false) {
                 (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("code", card.displayValue))
-                actionMsg = "Number copied"
+                store.touchUsed(card.id); actionMsg = "Number copied"
+            }
+            Pill(if (card.locked) "Unlock card" else "Lock card", card.locked) {
+                if (card.locked) withUnlock { } else {
+                    if (!store.hasPin()) actionMsg = "Tip: set a PIN in Settings › Security."
+                    store.setCardLocked(card.id, true); bodyUnlocked = false; actionMsg = "Card locked"
+                }
+            }
+            Pill("Add to Home", false) { actionMsg = pinShortcut(ctx, card) }
+            Pill(if (card.hasBalance) "Edit balance" else "Add balance", false) { showBalance = true }
+            if (card.images.isNotEmpty()) Pill("Match photo colour", false) {
+                val s = store.autoStyleFromPhoto(card.id)
+                if (s != null) { store.upsert(card.copy(style = s)); actionMsg = "Accent matched to photo" } else actionMsg = "Could not read a colour from the photo"
             }
             Pill("Share", false) { showShare = true }
             if (card.images.isNotEmpty()) Pill(if (scanBusy) "Detecting..." else "Re-detect code", false) { runDetect(force = true) }
             Pill("Duplicate", false) { store.duplicate(card); onBack() }
             Pill("Move up", false) { actionMsg = if (store.move(card.id, -1)) "Moved up" else "Already at top" }
             Pill("Move down", false) { actionMsg = if (store.move(card.id, 1)) "Moved down" else "Already at bottom" }
-            Pill("Delete", false) { confirm = true }
+            Pill("Trash", false) { confirm = true }
         }
         if (actionMsg.isNotBlank()) { Spacer(Modifier.height(8.dp)); Text(actionMsg, style = T.bodySmall, color = Stream.Lime) }
         if (showShare) AlertDialog(
@@ -358,6 +694,7 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
             },
             dismissButton = { TextButton({ showShare = false }) { Text("Cancel", color = Stream.Muted) } }
         )
+        }
     }
     val pick = codePick
     if (pick != null) CodePickDialog(pick)
@@ -411,14 +748,54 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
     }
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false }, containerColor = Color(0xFF1B1E24),
-        title = { Text("Delete ${card.title}?", style = T.titleLarge) }, text = { Text("This removes it from this device.", style = T.bodyMedium) },
-        confirmButton = { TextButton({ store.delete(card.id); confirm = false; onBack() }) { Text("Delete", color = Stream.Coral) } },
+        title = { Text("Move ${card.title} to Trash?", style = T.titleLarge) }, text = { Text("You can restore it later from Trash.", style = T.bodyMedium) },
+        confirmButton = { TextButton({ store.trash(card.id); confirm = false; onBack() }) { Text("Trash", color = Stream.Coral) } },
         dismissButton = { TextButton({ confirm = false }) { Text("Keep", color = Stream.Muted) } },
+    )
+
+    if (showBalance) {
+        var amount by remember { mutableStateOf(if (card.hasBalance) card.balance.toString() else "") }
+        var currency by remember { mutableStateOf(card.currency.ifBlank { "€" }) }
+        AlertDialog(
+            onDismissRequest = { showBalance = false }, containerColor = Color(0xFF1B1E24),
+            title = { Text("Balance", style = T.titleLarge) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    GlassField("Amount", amount, { amount = it.filter { ch -> ch.isDigit() || ch == '.' || ch == '-' } }, keyboard = KeyboardType.Decimal)
+                    GlassField("Currency", currency, { currency = it.take(4) })
+                    Text("Leave the amount empty to turn balance tracking off.", style = T.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton({
+                    val v = amount.trim().toDoubleOrNull()
+                    store.setCardBalance(card.id, v, currency.ifBlank { "€" })
+                    showBalance = false; actionMsg = if (v == null) "Balance removed" else "Balance saved"
+                }) { Text("Save", color = Stream.Lime) }
+            },
+            dismissButton = { TextButton({ showBalance = false }) { Text("Cancel", color = Stream.Muted) } },
+        )
+    }
+
+    if (showPinAsk) AlertDialog(
+        onDismissRequest = { showPinAsk = false; pendingUnlock = null }, containerColor = Color(0xFF1B1E24),
+        title = { Text("Enter PIN", style = T.titleLarge) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassField("PIN", pinTry, { pinTry = it.filter { ch -> ch.isDigit() }.take(12) }, keyboard = KeyboardType.NumberPassword)
+                if (pinErr.isNotBlank()) Text(pinErr, style = T.bodySmall, color = Stream.Coral)
+            }
+        },
+        confirmButton = { TextButton({
+            if (store.verifyPin(pinTry)) { showPinAsk = false; pinErr = ""; pendingUnlock?.invoke(); pendingUnlock = null }
+            else { pinErr = "Wrong PIN, try again."; pinTry = "" }
+        }) { Text("Unlock", color = Stream.Lime) } },
+        dismissButton = { TextButton({ showPinAsk = false; pendingUnlock = null }) { Text("Cancel", color = Stream.Muted) } },
     )
 }
 
 @Composable
-fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
+fun EditorScreen(initial: Card?, store: Store, initialImage: Uri? = null, onClose: () -> Unit) {
     var c by remember { mutableStateOf(initial ?: Card(title = "", org = "")) }
     val err = Barcode.validate(c.value, c.format)
     val canSave = c.title.isNotBlank() && err.isEmpty()
@@ -462,6 +839,22 @@ fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
 
     LaunchedEffect(c.id, c.images.size, c.value) {
         if (c.value.isBlank() && c.images.isNotEmpty()) detectFromCurrentImages(force = false)
+    }
+
+    var seedHandled by remember { mutableStateOf(false) }
+    LaunchedEffect(initialImage) {
+        if (initialImage != null && !seedHandled) {
+            seedHandled = true
+            val mime = ctx.contentResolver.getType(initialImage) ?: ""
+            val added = if (mime == "application/pdf") store.importPdf(c.id, initialImage)
+                else listOfNotNull(store.addImageFromUri(c.id, initialImage))
+            if (added.isNotEmpty()) {
+                c = c.copy(images = c.images + added)
+                val found = added.flatMap { store.decodeImageCodes(c.id, it) }.distinctBy { it.format + "|" + it.value }
+                if (found.isEmpty()) imgMsg = "Shared ${if (mime == "application/pdf") "PDF" else "photo"} added. No code detected (crop or enter manually)."
+                else applyFound(found, "shared file")
+            } else imgMsg = "Couldn't read the shared file."
+        }
     }
 
     val addPhotos = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -555,6 +948,21 @@ fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
             Spacer(Modifier.size(46.dp))
         }
         PassCard(c.copy(title = c.title.ifBlank { "Card name" }), foot = false)
+        if (initial == null) {
+            Text("Start from a template (optional)", style = T.bodySmall)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Templates.ALL.forEach { tpl ->
+                    val active = c.fields.any { f -> tpl.fields.any { it.label == f.label } }
+                    Chip(tpl.name, active) { c = Templates.apply(c, tpl) }
+                }
+            }
+        }
+        val dupes = remember(c.title, c.org, c.value, c.format, c.id, store.cards) {
+            if (c.title.isNotBlank() || c.value.isNotBlank()) store.similarCards(c, excludeId = c.id) else emptyList()
+        }
+        if (dupes.isNotEmpty()) {
+            Text("Possible duplicate of “${dupes.first().title.ifBlank { "another card" }}”.", color = Color(0xFFFFB74D), style = T.bodySmall)
+        }
         GlassField("Name", c.title, { c = c.copy(title = it) })
         GlassField("Organisation", c.org, { c = c.copy(org = it) })
         Text("Colour way", style = T.bodySmall)
@@ -680,6 +1088,41 @@ fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
             if (err.isNotEmpty()) Text(err, color = Stream.Coral, style = T.bodySmall)
         }
 
+        // Custom fields
+        Text("Fields", style = T.bodySmall)
+        c.fields.forEachIndexed { idx, f ->
+            Column(Modifier.fillMaxWidth().glass().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassField("Label", f.label, { v -> c = c.copy(fields = c.fields.mapIndexed { i, x -> if (i == idx) x.copy(label = v) else x }) })
+                GlassField("Value", f.value, { v -> c = c.copy(fields = c.fields.mapIndexed { i, x -> if (i == idx) x.copy(value = v) else x }) })
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Chip(if (f.secret) "Secret" else "Visible", f.secret) { c = c.copy(fields = c.fields.mapIndexed { i, x -> if (i == idx) x.copy(secret = !x.secret) else x }) }
+                    Text("Remove", color = Stream.Coral, style = T.bodySmall, modifier = Modifier.clickable { c = c.copy(fields = c.fields.filterIndexed { i, _ -> i != idx }) }.padding(start = 6.dp))
+                }
+            }
+        }
+        Pill("Add field", false) { c = c.copy(fields = c.fields + Field("", "")) }
+
+        // Balance tracking (optional)
+        GlassField(
+            "Balance (optional)",
+            if (c.balanceEnabled) c.balance.toString() else "",
+            { v ->
+                val clean = v.filter { ch -> ch.isDigit() || ch == '.' }
+                val num = clean.toDoubleOrNull()
+                c = c.copy(balance = num ?: c.balance, balanceEnabled = clean.isNotBlank(), currency = c.currency.ifBlank { "€" })
+            },
+            keyboard = KeyboardType.Decimal,
+        )
+        if (c.balanceEnabled) GlassField("Currency", c.currency, { c = c.copy(currency = it.take(4)) })
+
+        Row(Modifier.fillMaxWidth().glass().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Lock this card", style = T.titleMedium)
+                Text("Requires PIN or device lock to show details.", style = T.bodySmall)
+            }
+            Switch(checked = c.locked, onCheckedChange = { c = c.copy(locked = it) })
+        }
+
         GlassField("Notes", c.notes, { c = c.copy(notes = it) }, singleLine = false)
         Pill(if (canSave) "Save pass" else "Add a name to save", primary = canSave, modifier = Modifier.fillMaxWidth()) { if (canSave) { store.upsert(c); onClose() } }
     }
@@ -717,8 +1160,8 @@ fun SettingsHomeScreen(onOpen: (String) -> Unit) {
         Text("Everything stays on this device. No account, no network.", style = T.bodySmall)
         Spacer(Modifier.height(4.dp))
         SettingsCategoryRow("Appearance", "Theme, view style, and card order") { onOpen("appearance") }
-        SettingsCategoryRow("Security", "Privacy and screen protection") { onOpen("security") }
-        SettingsCategoryRow("Backup", "Manual/auto backup, folder, encryption, import") { onOpen("backup") }
+        SettingsCategoryRow("Security", "App lock, per-card lock and secrets") { onOpen("security") }
+        SettingsCategoryRow("Backup", "Backup health, restore points, export, storage") { onOpen("backup") }
         SettingsCategoryRow("About", "Version, credits, and project info") { onOpen("about") }
     }
 }
@@ -742,6 +1185,9 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
     var passwordDialogMode by remember { mutableStateOf("import") } // import | set
     var showExportPreview by remember { mutableStateOf(false) }
     var pendingExportUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedExportIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var pendingSelectedIds by remember { mutableStateOf<Set<String>?>(null) }
+    var reDetectMsg by remember { mutableStateOf("") }
 
     fun doImport(bytes: ByteArray, password: String = "") {
         val rep = store.importBackupBytes(bytes, merge = store.importMerge, password = password)
@@ -793,6 +1239,17 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
             store.setBackupFolderUri(uri)
             store.setAutoBackupEnabled(true)
             msg = if (store.backupNow()) "Auto backup enabled (folder)" else "Auto backup enabled, but first backup failed"
+        }
+    }
+
+    val exportSelected = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        val ids = pendingSelectedIds
+        pendingSelectedIds = null
+        if (uri != null && ids != null) {
+            msg = runCatching {
+                ctx.contentResolver.openOutputStream(uri)!!.use { it.write(store.exportBytesFor(ids)) }
+                "Exported ${ids.size} card(s)"
+            }.getOrElse { "Couldn't save the export" }
         }
     }
 
@@ -903,7 +1360,7 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                     }
                     Text("Card order", style = T.titleMedium)
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("manual" to "Manual", "newest" to "Newest", "name" to "Name", "favourites" to "Favourites").forEach { (k, label) ->
+                        listOf("manual" to "Manual", "newest" to "Newest", "name" to "Name", "favourites" to "Favourites", "recent" to "Recent").forEach { (k, label) ->
                             Chip(label, store.sortBy == k) { store.setSortOrder(k) }
                         }
                     }
@@ -924,16 +1381,74 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                     }
                     Text("Sleeve checks expiry dates on-device and shows a local notification.", style = T.bodySmall)
                 }
+                Section("Motion") {
+                    SettingRow("Reduce motion", "Turn off the card stack animation and gentler transitions.") {
+                        Switch(store.reducedMotion, { store.setReducedMotionEnabled(it) }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
+                    }
+                }
             }
             "security" -> {
+                var pinEdit by remember { mutableStateOf(false) }
+                var pinNew by remember { mutableStateOf("") }
+                var pinErr by remember { mutableStateOf("") }
                 Section("Privacy") {
                     SettingRow("Hide app previews", "Block screenshots and hide the recents thumbnail.") {
                         Switch(store.hidePreviews, { store.setHidePreviewsEnabled(it) }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
                     }
                 }
+                Section("App lock") {
+                    SettingRow("Lock Sleeve", "Ask for your PIN or device lock when opening the app.") {
+                        Switch(store.lockEnabled, { on ->
+                            store.setLockEnabled(on)
+                            if (on && !store.hasPin()) { pinNew = ""; pinErr = ""; pinEdit = true }
+                        }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
+                    }
+                    if (store.lockEnabled) {
+                        Text("Auto-lock after", style = T.titleMedium)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(0 to "Immediately", 1 to "1 min", 5 to "5 min", 15 to "15 min", 30 to "30 min").forEach { (m, label) ->
+                                Chip(label, store.autoLockMinutes == m) { store.setAutoLockMinutes(m) }
+                            }
+                        }
+                        Text("Time away before Sleeve asks again.", style = T.bodySmall)
+                    }
+                    SettingRow(if (store.hasPin()) "Change PIN" else "Set a PIN", "A 4–12 digit PIN used by the app lock and locked cards.") {
+                        Pill(if (store.hasPin()) "Change" else "Set", false) { pinNew = ""; pinErr = ""; pinEdit = true }
+                    }
+                    if (store.hasPin()) Pill("Remove PIN", false) { store.setPin(""); store.setLockEnabled(false); msg = "PIN removed and app lock turned off" }
+                }
+                Section("Vault summary") {
+                    Text("${store.lockedCardCount()} locked card(s)", style = T.bodyMedium)
+                    Text("${store.secretCardCount()} card(s) with secrets · ${store.secretFieldCount()} secret field(s)", style = T.bodySmall)
+                    Text("${store.secretFreeCardCount()} card(s) have no secrets or lock.", style = T.bodySmall, color = Stream.Muted)
+                    if (!store.hasPin()) Text("Set a PIN to protect locked cards — without one, your device lock is used.", style = T.bodySmall, color = Color(0xFFFFB74D))
+                }
+                Section("Backup privacy") {
+                    SettingRow("Include secrets in backups", "When off, secret fields and locked cards are left out of exported and auto backups.") {
+                        Switch(store.includeSecretsInBackup, { store.setIncludeSecretsInBackupEnabled(it) }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
+                    }
+                    Text("Secrets always stay readable on this device.", style = T.bodySmall)
+                }
                 Section("Notes") {
                     Text("Sleeve stores cards only on this device. There are no accounts, no cloud sync, and no network access.", style = T.bodySmall)
                 }
+                if (pinEdit) AlertDialog(
+                    onDismissRequest = { pinEdit = false }, containerColor = Color(0xFF1B1E24),
+                    title = { Text(if (store.hasPin()) "Change PIN" else "Set a PIN", style = T.titleLarge) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            GlassField("New PIN", pinNew, { pinNew = it.filter { ch -> ch.isDigit() }.take(12) }, keyboard = KeyboardType.NumberPassword)
+                            if (pinErr.isNotBlank()) Text(pinErr, style = T.bodySmall, color = Stream.Coral)
+                            Text("Use 4–12 digits. You'll need it to unlock Sleeve and locked cards.", style = T.bodySmall)
+                        }
+                    },
+                    confirmButton = { TextButton({
+                        if (pinNew.length >= 4) { store.setPin(pinNew); store.setLockEnabled(true); pinEdit = false; pinNew = ""; msg = "PIN saved" }
+                        else pinErr = "Use at least 4 digits."
+                    }) { Text("Save", color = Stream.Lime) } },
+                    dismissButton = { TextButton({ pinEdit = false }) { Text("Cancel", color = Stream.Muted) } },
+                )
+                if (msg.isNotEmpty()) Text(msg, color = Stream.Lime, style = T.bodyMedium)
             }
             "backup" -> {
                 Section("Automatic backup") {
@@ -956,11 +1471,71 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                         Pill("Backup now", false, Modifier.weight(1f)) { msg = if (store.backupNow()) "Backup saved" else "Choose a backup folder or file first" }
                     }
                 }
+                Section("Backup health") {
+                    val health = store.backupHealth()
+                    val tint = when {
+                        !health.hasTarget -> Stream.Muted
+                        health.ok -> Stream.Lime
+                        else -> Color(0xFFFFB74D)
+                    }
+                    Text(health.label, style = T.bodyMedium, color = tint)
+                    if (!health.hasTarget) Text("Pick a folder or file above to keep backups current.", style = T.bodySmall)
+                    else if (health.permissionLost) Text("Re-select the backup folder to restore access.", style = T.bodySmall, color = Color(0xFFFFB74D))
+                    else Text("Backups newer than 7 days show as healthy.", style = T.bodySmall, color = Stream.Muted)
+                }
+                Section("Restore points") {
+                    val points = store.backupHistory
+                    if (points.isEmpty()) Text("Restore points appear here after your first backup.", style = T.bodySmall)
+                    else {
+                        Text("Tap one to import it. Merge setting above is used.", style = T.bodySmall, color = Stream.Muted)
+                        points.take(8).forEach { p ->
+                            val when_ = runCatching { java.text.SimpleDateFormat("dd MMM, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(p.time)) }.getOrDefault("")
+                            Row(Modifier.fillMaxWidth().glass().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(p.name, style = T.titleMedium)
+                                    Text(when_ + if (p.size > 0) " · " + Store.StorageUsage(p.size, 0, 0L, 0L, emptyList()).readable(p.size) else "", style = T.bodySmall)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Pill("Restore", false) {
+                                        val bytes = runCatching { ctx.contentResolver.openInputStream(Uri.parse(p.uri))?.use { it.readBytes() } }.getOrNull()
+                                        if (bytes == null) msg = "Couldn't read that restore point"
+                                        else {
+                                            doImport(bytes, store.backupPassword)
+                                        }
+                                    }
+                                    Pill("Forget", false) { store.forgetBackupPoint(p.uri); msg = "Removed restore point" }
+                                }
+                            }
+                        }
+                        if (points.size > 8) Text("Showing the 8 most recent of ${points.size}.", style = T.bodySmall, color = Stream.Muted)
+                    }
+                }
                 Section("Manual backup") {
                     Text("Export or import a Sleeve backup (includes card images). Encrypted by default. You can also import old JSON/ZIP backups, .pkpass files, and OSS Card Wallet backups.", style = T.bodySmall)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Pill("Export", false, Modifier.weight(1f)) { export.launch(if (store.backupEncrypted) "sleeve-backup-encrypted.zip" else "sleeve-backup.zip") }
                         Pill("Import", false, Modifier.weight(1f)) { import.launch(arrayOf("*/*")) }
+                    }
+                }
+                Section("Export only some cards") {
+                    Text("Pick a folder (or single cards) to export. Secrets follow the backup privacy setting.", style = T.bodySmall)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val live = store.liveCards()
+                        Chip("All", selectedExportIds == live.map { it.id }.toSet()) { selectedExportIds = if (selectedExportIds.size == live.size) emptySet() else live.map { it.id }.toSet() }
+                        store.folders.forEach { f ->
+                            val ids = live.filter { it.folderId == f.id }.map { it.id }.toSet()
+                            if (ids.isNotEmpty()) Chip(f.name, selectedExportIds.containsAll(ids) && ids.isNotEmpty()) { selectedExportIds = if (selectedExportIds.containsAll(ids)) selectedExportIds - ids else selectedExportIds + ids }
+                        }
+                        val unfiled = live.filter { c -> store.folders.none { it.id == c.folderId } }.map { it.id }.toSet()
+                        if (unfiled.isNotEmpty()) Chip("Unfiled", selectedExportIds.containsAll(unfiled)) { selectedExportIds = if (selectedExportIds.containsAll(unfiled)) selectedExportIds - unfiled else selectedExportIds + unfiled }
+                    }
+                    Text("${selectedExportIds.size} card(s) selected", style = T.bodySmall, color = if (selectedExportIds.isEmpty()) Stream.Muted else Stream.Lime)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Pill("Export selected", false, Modifier.weight(1f)) {
+                            if (selectedExportIds.isEmpty()) msg = "Select at least one card first"
+                            else { pendingSelectedIds = selectedExportIds; exportSelected.launch("sleeve-selected.zip") }
+                        }
+                        Pill("Clear", false, Modifier.weight(1f)) { selectedExportIds = emptySet() }
                     }
                 }
                 Section("Import options") {
@@ -992,19 +1567,13 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                                     Text("Duplicate images: ${r.imageGroups.size} group(s).", style = T.bodySmall, color = Stream.Muted)
                                     val lines = (r.exactCardGroups.take(2).map { "Exact: " + it.joinToString { c -> c.title } } + r.possibleCardGroups.take(2).map { "Possible: " + it.joinToString { c -> c.title } } + r.imageGroups.take(2).map { "Images: " + it.joinToString { (c, n) -> "${c.title}/$n" } })
                                     if (lines.isNotEmpty()) Text(lines.joinToString("\n"), style = T.bodySmall, color = Stream.Muted)
-                                    @Composable fun Action(label: String, desc: String, color: Color, onClick: () -> Unit) {
-                                        Column(Modifier.fillMaxWidth().glass().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp)) {
-                                            Text(label, style = T.bodyMedium, color = color)
-                                            Text(desc, style = T.bodySmall)
-                                        }
-                                    }
-                                    Action("Merge exact duplicates", "Only cards with the same code value/format are auto-merged.", Stream.Lime) {
+                                    DupActionRow("Merge exact duplicates", "Only cards with the same code value/format are auto-merged.", Stream.Lime) {
                                         val n = store.mergeDuplicateCards(); msg = if (n > 0) "Merged $n exact duplicate card(s)." else "No exact duplicate cards to merge."; dupSummary = ""; showDup = false
                                     }
-                                    Action("Remove exact duplicates", "Keep the first exact copy and delete the rest.", Stream.Coral) {
+                                    DupActionRow("Remove exact duplicates", "Keep the first exact copy and delete the rest.", Stream.Coral) {
                                         val n = store.clearDuplicateCards(); msg = if (n > 0) "Removed $n exact duplicate card(s)." else "No exact duplicate cards to remove."; dupSummary = ""; showDup = false
                                     }
-                                    Action("Remove duplicate images", "Delete repeated image files (same content hash).", Stream.Lime) {
+                                    DupActionRow("Remove duplicate images", "Delete repeated image files (same content hash).", Stream.Lime) {
                                         val n = store.removeDuplicateImages(); msg = if (n > 0) "Removed $n duplicate image(s)." else "No duplicate images to remove."; dupSummary = ""; showDup = false
                                     }
                                     if (r.possibleCardGroups.isNotEmpty()) Text("Possible duplicates are not auto-removed. Open cards and review them manually.", style = T.bodySmall)
@@ -1014,6 +1583,28 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                             dismissButton = { TextButton({ showDup = false }) { Text("Leave as is", color = Stream.Muted) } }
                         )
                     }
+                }
+                Section("Storage") {
+                    val usage = store.storageUsage()
+                    Text("Photos & PDF pages: ${usage.imageCount} file(s), ${usage.readable(usage.totalBytes)}", style = T.bodyMedium)
+                    Text("Trashed card images: ${usage.readable(usage.trashBytes)}", style = T.bodySmall)
+                    Text("Unused files: ${usage.orphanFiles.size}, ${usage.readable(usage.orphanBytes)}", style = T.bodySmall, color = if (usage.orphanBytes > 0) Color(0xFFFFB74D) else Stream.Muted)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Pill("Clean unused", false, Modifier.weight(1f)) {
+                            val n = store.cleanOrphans()
+                            msg = if (n > 0) "Removed $n unused file(s)" else "Nothing to clean"
+                        }
+                        Pill("Empty trash", false, Modifier.weight(1f)) {
+                            if (store.trashedCount == 0) msg = "Trash is already empty"
+                            else { store.emptyTrash(); msg = "Trash emptied" }
+                        }
+                    }
+                    Pill("Re-detect codes in all photos", false, Modifier.fillMaxWidth()) {
+                        reDetectMsg = "Scanning…"
+                        val n = store.reDetectAllImages { i, total -> reDetectMsg = "Scanning $i/$total…" }
+                        reDetectMsg = if (n > 0) "Updated $n card(s) with new codes" else "No new codes found"
+                    }
+                    if (reDetectMsg.isNotEmpty()) Text(reDetectMsg, style = T.bodySmall, color = Stream.Lime)
                 }
                 Section("Encryption") {
                     SettingRow("Encrypt backups", "Encrypt exported/auto backups by default (AES-256-GCM).") {
@@ -1032,7 +1623,7 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
             else -> {
                 Section("Sleeve") {
                     Text("Sleeve", style = T.titleLarge)
-                    Text("Version 0.1.19", style = T.bodyMedium)
+                    Text("Version 0.1.20", style = T.bodyMedium)
                     Text("A modern card wallet for passes, loyalty cards, tickets and IDs. Your data stays on this device.", style = T.bodySmall)
                 }
                 Section("Credits") {
@@ -1041,6 +1632,14 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DupActionRow(label: String, desc: String, color: Color, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().glass().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Text(label, style = T.bodyMedium, color = color)
+        Text(desc, style = T.bodySmall)
     }
 }
 
@@ -1078,6 +1677,22 @@ private fun shareCardImage(ctx: Context, store: Store, card: Card) {
     val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", out)
     val i = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     ctx.startActivity(Intent.createChooser(i, "Share card image"))
+}
+
+private fun pinShortcut(ctx: Context, card: Card): String {
+    val mgr = ctx.getSystemService(Context.SHORTCUT_SERVICE) as android.content.pm.ShortcutManager
+    if (!mgr.isRequestPinShortcutSupported) return "This launcher doesn't support pinned shortcuts"
+    val open = Intent(ctx, MainActivity::class.java)
+        .setAction(MainActivity.ACTION_OPEN_CARD)
+        .putExtra(MainActivity.EXTRA_CARD_ID, card.id)
+    val info = android.content.pm.ShortcutInfo.Builder(ctx, "card-" + card.id)
+        .setShortLabel(card.title.ifBlank { "Sleeve card" })
+        .setLongLabel(card.title.ifBlank { "Sleeve card" })
+        .setIcon(android.graphics.drawable.Icon.createWithResource(ctx, R.drawable.ic_launcher_foreground))
+        .setIntent(open)
+        .build()
+    return runCatching { if (mgr.requestPinShortcut(info, null)) "Shortcut added to Home" else "Shortcut request sent" }
+        .getOrDefault("Could not add the shortcut")
 }
 
 private fun shareCardPdf(ctx: Context, store: Store, card: Card) {
