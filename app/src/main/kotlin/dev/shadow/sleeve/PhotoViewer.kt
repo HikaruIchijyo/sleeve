@@ -79,7 +79,7 @@ fun PhotoViewer(
 
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(16.dp).align(Alignment.TopCenter), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             RoundBtn("‹", "Close", tint = Color.White, onClick = onClose)
-            Text(if (edit) "Adjust photo" else "Photo", color = Color.White, style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+            Text(if (edit) "Crop / adjust" else "Photo", color = Color.White, style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
             if (canEdit && onSave != null && rotated != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     RoundBtn("↻", "Rotate", tint = Color.White) { rot = (rot + 90) % 360; scale = 1f; offsetX = 0f; offsetY = 0f }
@@ -90,7 +90,7 @@ fun PhotoViewer(
                             edit = false
                         }
                     } else {
-                        Pill("Adjust", false) { edit = true; scale = 1f; offsetX = 0f; offsetY = 0f }
+                        Pill("Crop", false) { edit = true; scale = 1f; offsetX = 0f; offsetY = 0f }
                     }
                 }
             } else {
@@ -99,11 +99,11 @@ fun PhotoViewer(
         }
 
         if (edit) {
-            Text("Pinch to zoom, drag to position. Tap ↻ to rotate. Save when ready.", color = Color(0xCCFFFFFF), style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 28.dp))
+            Text("Pinch to zoom and drag to position, then tap Save. Use ↻ to rotate.", color = Color(0xCCFFFFFF), style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 20.dp, vertical = 28.dp))
         } else if (canEdit && onSave != null && rotated != null) {
-            Text("Use ↻ to rotate or Adjust to crop.", color = Color(0x99FFFFFF), style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 28.dp))
+            Text("Use ↻ to rotate or Crop to zoom/crop the photo.", color = Color(0x99FFFFFF), style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 20.dp, vertical = 28.dp))
         }
     }
 }

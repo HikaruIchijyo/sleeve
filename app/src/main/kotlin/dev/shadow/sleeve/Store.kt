@@ -43,8 +43,9 @@ class Store(private val ctx: Context) {
     var sortBy by mutableStateOf(prefs.getString("sortBy", "manual") ?: "manual"); private set
     var viewStyle by mutableStateOf(prefs.getString("viewStyle", "stack") ?: "stack"); private set
     var importMerge by mutableStateOf(prefs.getBoolean("importMerge", true)); private set
-    var backupEncrypted by mutableStateOf(prefs.getBoolean("backupEncrypted", false)); private set
+    var backupEncrypted by mutableStateOf(prefs.getBoolean("backupEncrypted", true)); private set
     var backupPassword by mutableStateOf(prefs.getString("backupPassword", "") ?: ""); private set
+    var showCardImages by mutableStateOf(prefs.getBoolean("showCardImages", true)); private set
     var cardBrightness by mutableStateOf(prefs.getString("cardBrightness", "medium") ?: "medium"); private set
     var expiryReminder by mutableStateOf(prefs.getBoolean("expiryReminder", true)); private set
 
@@ -78,10 +79,12 @@ class Store(private val ctx: Context) {
     }
     fun duplicate(c: Card) = upsert(c.copy(id = UUID.randomUUID().toString(), title = c.title + " copy", favourite = false))
     fun toggleFav(c: Card) = upsert(c.copy(favourite = !c.favourite))
-    fun move(id: String, delta: Int) {
+    fun move(id: String, delta: Int): Boolean {
         val i = cards.indexOfFirst { it.id == id }; val j = i + delta
-        if (i < 0 || j !in cards.indices) return
+        if (i < 0 || j !in cards.indices) return false
+        if (sortBy != "manual") setSortOrder("manual")
         commit(cards.toMutableList().also { val t = it[i]; it[i] = it[j]; it[j] = t })
+        return true
     }
     fun addFolder(name: String) { if (name.isNotBlank()) { folders = folders + Folder(UUID.randomUUID().toString(), name.trim()); save() } }
     fun setHidePreviewsEnabled(v: Boolean) { hidePreviews = v; prefs.edit().putBoolean("hide", v).apply() }
@@ -91,6 +94,7 @@ class Store(private val ctx: Context) {
     fun setImportMergeEnabled(v: Boolean) { importMerge = v; prefs.edit().putBoolean("importMerge", v).apply() }
     fun setBackupEncryptedEnabled(v: Boolean) { backupEncrypted = v; prefs.edit().putBoolean("backupEncrypted", v).apply() }
     fun setBackupPasswordValue(v: String) { backupPassword = v; prefs.edit().putString("backupPassword", v).apply() }
+    fun setShowCardImagesEnabled(v: Boolean) { showCardImages = v; prefs.edit().putBoolean("showCardImages", v).apply() }
     fun setCardBrightnessPref(v: String) { cardBrightness = v; prefs.edit().putString("cardBrightness", v).apply() }
     fun setExpiryReminderEnabled(v: Boolean) { expiryReminder = v; prefs.edit().putBoolean("expiryReminder", v).apply() }
     fun setAutoBackupEnabled(v: Boolean) { autoBackup = v; prefs.edit().putBoolean("autoBackup", v).apply(); if (v && hasBackupTarget()) backupNow() }
@@ -113,9 +117,10 @@ class Store(private val ctx: Context) {
         if (backupUri.isNotBlank()) return backupToUri(Uri.parse(backupUri), silent = false)
         return false
     }
+    private fun backupPass(): String = backupPassword.ifBlank { "sleeve-default-backup-key-v1" }
     fun exportBytes(): ByteArray {
         val plain = exportZipBytes()
-        return if (backupEncrypted && backupPassword.isNotBlank()) encryptBackup(plain, backupPassword) else plain
+        return if (backupEncrypted) encryptBackup(plain, backupPass()) else plain
     }
     private fun backupBytes(): ByteArray = exportBytes()
 
@@ -150,9 +155,10 @@ class Store(private val ctx: Context) {
         markBackedUp(); true
     }.getOrElse { false }
     private fun backupToFolder(folderUri: Uri, silent: Boolean): Boolean = runCatching {
-        val ext = if (backupEncrypted && backupPassword.isNotBlank()) "sleeve.zip" else "zip"
+        val ext = if (backupEncrypted) "sleeve" else "zip"
         val name = "sleeve-backup-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + "." + ext
-        val docUri = android.provider.DocumentsContract.createDocument(ctx.contentResolver, folderUri, "application/zip", name)
+        val mime = if (backupEncrypted) "application/octet-stream" else "application/zip"
+        val docUri = android.provider.DocumentsContract.createDocument(ctx.contentResolver, folderUri, mime, name)
             ?: error("no doc")
         ctx.contentResolver.openOutputStream(docUri, "w")?.use { it.write(backupBytes()) } ?: error("no stream")
         markBackedUp(); true
@@ -365,8 +371,8 @@ class Store(private val ctx: Context) {
     fun importJson(text: String, merge: Boolean = true, password: String = ""): Boolean = runCatching {
         val clean = text.trim().removePrefix("\ufeff")
         val plain = if (isEncryptedBackup(clean)) {
-            if (password.isBlank()) return false
-            decryptBackup(clean, password)
+            val candidates = buildList { if (password.isNotBlank()) add(password); add("sleeve-default-backup-key-v1") }
+            candidates.firstNotNullOfOrNull { pass -> runCatching { decryptBackup(clean, pass) }.getOrNull() } ?: return false
         } else clean
         load(JSONObject(plain), merge = merge)
         save()
@@ -434,8 +440,16 @@ class Store(private val ctx: Context) {
         var raw = bytes
         val asText = runCatching { raw.decodeToString().trim().removePrefix("\ufeff") }.getOrNull()
         if (asText != null && isEncryptedBackup(asText)) {
-            if (password.isBlank()) return ImportReport(found = -1) // signals password needed
-            raw = decryptBackupToBytes(asText, password)
+            val candidates = buildList {
+                if (password.isNotBlank()) add(password)
+                add("sleeve-default-backup-key-v1")
+            }
+            val dec = candidates.firstNotNullOfOrNull { pass -> runCatching { decryptBackupToBytes(asText, pass) }.getOrNull() }
+            if (dec != null) raw = dec
+            else {
+                if (password.isBlank()) return ImportReport(found = -1) // signals password needed
+                return ImportReport() // wrong password
+            }
         }
         val isZip = raw.size >= 2 && raw[0] == 'P'.code.toByte() && raw[1] == 'K'.code.toByte()
         if (isZip) {

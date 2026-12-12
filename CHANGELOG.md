@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.1.11
+
+- Encrypted backups are now enabled by default (AES-256-GCM), even without a password.
+- Added optional backup password for extra protection (set/change/remove in Backup settings).
+- Added option to show or hide card photos on the home screen (clean colorful card look).
+- Improved card image overlay/text contrast so titles stay readable on light photos.
+- Photo viewer crop button is now clearly labeled ("Crop") with rotate/save flow.
+- Fixed move up/down not taking effect when card order wasn't Manual (now switches to Manual and shows feedback).
+- Added long-press on home screen cards for quick Move up / Move down.
+
 All notable changes to Sleeve are documented here.
 
 ## 0.1.10 (pre-release)

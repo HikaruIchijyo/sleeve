@@ -58,6 +58,7 @@ fun WalletScreen(store: Store, onOpen: (Card) -> Unit) {
     var q by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("all") }
     var newFolder by remember { mutableStateOf(false) }
+    var moveCard by remember { mutableStateOf<Card?>(null) }
     val list = store.sortedCards().filter {
         (filter == "all" || (filter == "fav" && it.favourite) || it.folderId == filter) && (q.isBlank() || it.matches(q))
     }
@@ -103,7 +104,7 @@ fun WalletScreen(store: Store, onOpen: (Card) -> Unit) {
                             list.forEachIndexed { idx, c ->
                                 val img = c.images.firstOrNull()?.let { store.imageFile(c.id, it) }
                                 Box(Modifier.fillMaxWidth().padding(top = peek * idx)) {
-                                    PassCard(c, Modifier.fillMaxWidth(), imageFile = img) { onOpen(c) }
+                                    PassCard(c, Modifier.fillMaxWidth(), imageFile = if (store.showCardImages) img else null, onLongClick = { moveCard = c }) { onOpen(c) }
                                 }
                             }
                         }
@@ -115,7 +116,7 @@ fun WalletScreen(store: Store, onOpen: (Card) -> Unit) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             row.forEach { c ->
                                 val img = c.images.firstOrNull()?.let { store.imageFile(c.id, it) }
-                                PassCard(c, Modifier.weight(1f), imageFile = img) { onOpen(c) }
+                                PassCard(c, Modifier.weight(1f), imageFile = if (store.showCardImages) img else null, onLongClick = { moveCard = c }) { onOpen(c) }
                             }
                             if (row.size == 1) Spacer(Modifier.weight(1f))
                         }
@@ -124,13 +125,13 @@ fun WalletScreen(store: Store, onOpen: (Card) -> Unit) {
                 "list" -> {
                     itemsIndexed(list, key = { _, c -> c.id }) { _, c ->
                         val img = c.images.firstOrNull()?.let { store.imageFile(c.id, it) }
-                        CardRow(c, img) { onOpen(c) }
+                        CardRow(c, if (store.showCardImages) img else null, onLongClick = { moveCard = c }) { onOpen(c) }
                     }
                 }
                 else -> {
                     itemsIndexed(list, key = { _, c -> c.id }) { _, c ->
                         val img = c.images.firstOrNull()?.let { store.imageFile(c.id, it) }
-                        PassCard(c, Modifier.fillMaxWidth(), imageFile = img) { onOpen(c) }
+                        PassCard(c, Modifier.fillMaxWidth(), imageFile = if (store.showCardImages) img else null, onLongClick = { moveCard = c }) { onOpen(c) }
                     }
                 }
             }
@@ -144,6 +145,21 @@ fun WalletScreen(store: Store, onOpen: (Card) -> Unit) {
             text = { GlassField("Name", name, { name = it }) },
             confirmButton = { TextButton({ store.addFolder(name); newFolder = false }) { Text("Create", color = Stream.Lime) } },
             dismissButton = { TextButton({ newFolder = false }) { Text("Cancel", color = Stream.Muted) } },
+        )
+    }
+    val mc = moveCard
+    if (mc != null) {
+        AlertDialog(
+            onDismissRequest = { moveCard = null }, containerColor = Color(0xFF1B1E24),
+            title = { Text("Move card", style = T.titleLarge) },
+            text = { Text("Move "${mc.title}" up or down in the list. (Card order will switch to Manual.)", style = T.bodyMedium) },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton({ store.move(mc.id, -1); moveCard = null }) { Text("Move up", color = Stream.Lime) }
+                    TextButton({ store.move(mc.id, 1); moveCard = null }) { Text("Move down", color = Stream.Lime) }
+                }
+            },
+            dismissButton = { TextButton({ moveCard = null }) { Text("Cancel", color = Stream.Muted) } }
         )
     }
 }
@@ -222,17 +238,20 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
         }
         Spacer(Modifier.height(18.dp))
         var showShare by remember { mutableStateOf(false) }
+        var actionMsg by remember { mutableStateOf("") }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("Edit", onClick = onEdit)
             if (card.hasCode) Pill("Copy number", false) {
                 (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("code", card.value))
+                actionMsg = "Number copied"
             }
             Pill("Share", false) { showShare = true }
             Pill("Duplicate", false) { store.duplicate(card); onBack() }
-            Pill("Move up", false) { store.move(card.id, -1) }
-            Pill("Move down", false) { store.move(card.id, 1) }
+            Pill("Move up", false) { actionMsg = if (store.move(card.id, -1)) "Moved up" else "Already at top" }
+            Pill("Move down", false) { actionMsg = if (store.move(card.id, 1)) "Moved down" else "Already at bottom" }
             Pill("Delete", false) { confirm = true }
         }
+        if (actionMsg.isNotBlank()) { Spacer(Modifier.height(8.dp)); Text(actionMsg, style = T.bodySmall, color = Stream.Lime) }
         if (showShare) AlertDialog(
             onDismissRequest = { showShare = false }, containerColor = Color(0xFF1B1E24),
             title = { Text("Share card", style = T.titleLarge) },
@@ -610,8 +629,8 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Cards: ${store.cards.size}", style = T.bodyMedium)
                     Text("Images/files: $imgCount", style = T.bodyMedium)
-                    Text("Encrypted: ${if (store.backupEncrypted && store.backupPassword.isNotBlank()) "Yes" else "No"}", style = T.bodyMedium)
-                    Text("Format: ZIP backup (includes images)", style = T.bodySmall)
+                    Text("Encrypted: ${if (store.backupEncrypted) "Yes (AES-256-GCM)" + if (store.backupPassword.isNotBlank()) " + password" else " (built-in key)" else "No"}", style = T.bodyMedium)
+                    Text(if (store.backupEncrypted) "Format: Encrypted Sleeve backup (includes images)" else "Format: ZIP backup (includes images)", style = T.bodySmall)
                 }
             }
         )
@@ -654,6 +673,9 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                         }
                     }
                     Text("Turn off or lower brightness for night use.", style = T.bodySmall)
+                    SettingRow("Show photos on cards", "Show the card photo on the home screen. Turn off for a clean colorful card look.") {
+                        Switch(store.showCardImages, { store.setShowCardImagesEnabled(it) }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
+                    }
                 }
                 Section("Reminders") {
                     SettingRow("Expiry reminders", "Get a local reminder when a card is expiring soon.") {
@@ -691,7 +713,7 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                     Pill("Back up now", false) { msg = if (store.backupNow()) "Backup saved" else "Choose a backup folder or file first" }
                 }
                 Section("Manual backup") {
-                    Text("Export or import a Sleeve backup ZIP (includes card images). You can also import old JSON backups, .pkpass files, and OSS Card Wallet backup ZIPs.", style = T.bodySmall)
+                    Text("Export or import a Sleeve backup (includes card images). Encrypted by default. You can also import old JSON/ZIP backups, .pkpass files, and OSS Card Wallet backups.", style = T.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Pill("Export") { export.launch(if (store.backupEncrypted) "sleeve-backup-encrypted.zip" else "sleeve-backup.zip") }
                         Pill("Import", false) { import.launch(arrayOf("*/*")) }
@@ -747,19 +769,23 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                     }
                 }
                 Section("Encryption") {
-                    SettingRow("Encrypt backups", "Protect exported/auto backups with a password (AES-256-GCM).") {
-                        Switch(store.backupEncrypted, { store.setBackupEncryptedEnabled(it); if (it && store.backupPassword.isBlank()) { passwordDialogMode = "set"; showPasswordDialog = true } }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
+                    SettingRow("Encrypt backups", "Encrypt exported/auto backups by default (AES-256-GCM).") {
+                        Switch(store.backupEncrypted, { store.setBackupEncryptedEnabled(it) }, colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime))
                     }
-                    Text(if (store.backupPassword.isBlank()) "No backup password set." else "Backup password is set.", style = T.bodySmall)
-                    Pill("Set password", false) { passwordDialogMode = "set"; passwordInput = store.backupPassword; showPasswordDialog = true }
-                    Text("Encrypted backups can be restored only with the password. Keep it safe.", style = T.bodySmall)
+                    SettingRow("Password protection (optional)", if (store.backupPassword.isBlank()) "Add an extra password. Without it, backups use built-in Sleeve encryption." else "A password is set. You will need it to restore encrypted backups.") {
+                        Pill(if (store.backupPassword.isBlank()) "Set password" else "Change password", false) { passwordDialogMode = "set"; passwordInput = store.backupPassword; showPasswordDialog = true }
+                    }
+                    if (store.backupPassword.isNotBlank()) {
+                        Pill("Remove password", false) { store.setBackupPasswordValue(""); msg = "Backup password removed. Built-in encryption stays on." }
+                    }
+                    Text("Backups are encrypted by default. Add a password for extra protection when sharing or storing backups.", style = T.bodySmall)
                 }
                 if (msg.isNotEmpty()) Text(msg, color = Stream.Lime, style = T.bodyMedium)
             }
             else -> {
                 Section("Sleeve") {
                     Text("Sleeve", style = T.titleLarge)
-                    Text("Version 0.1.10", style = T.bodyMedium)
+                    Text("Version 0.1.11", style = T.bodyMedium)
                     Text("A modern card wallet for passes, loyalty cards, tickets and IDs. Your data stays on this device.", style = T.bodySmall)
                 }
                 Section("Credits") {
