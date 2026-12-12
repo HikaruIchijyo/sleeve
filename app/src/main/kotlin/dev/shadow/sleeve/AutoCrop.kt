@@ -2,6 +2,7 @@ package dev.shadow.sleeve
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Rect
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -9,10 +10,19 @@ import kotlin.math.min
 /** Best-effort document/card crop: trims low-contrast borders. No ML deps. */
 fun autoCropBitmap(src: Bitmap, maxDim: Int = 1600): Bitmap {
     val scaled = scaleForCrop(src, maxDim)
-    val w = scaled.width; val h = scaled.height
-    if (w < 40 || h < 40) return scaled
+    val rect = suggestCropRect(scaled) ?: return scaled
+    val out = Bitmap.createBitmap(scaled, rect.left, rect.top, rect.width(), rect.height())
+    if (out !== scaled && scaled !== src) scaled.recycle()
+    return out
+}
+
+/** Suggest a crop rect in bitmap coordinates, or null when no confident crop. */
+fun suggestCropRect(src: Bitmap, maxDim: Int = 1600): Rect? {
+    val bmp = scaleForCrop(src, maxDim)
+    val w = bmp.width; val h = bmp.height
+    if (w < 40 || h < 40) return null
     val pixels = IntArray(w * h)
-    scaled.getPixels(pixels, 0, w, 0, 0, w, h)
+    bmp.getPixels(pixels, 0, w, 0, 0, w, h)
 
     fun lum(i: Int): Int {
         val c = pixels[i]
@@ -25,7 +35,7 @@ fun autoCropBitmap(src: Bitmap, maxDim: Int = 1600): Bitmap {
     for (y in 0 until h) { samples.add(lum(y * w)); samples.add(lum(y * w + (w - 1))) }
     samples.sort()
     val bg = samples[samples.size / 2]
-    val thresh = 28
+    val thresh = 24
 
     // Row/column energy: count pixels different from background.
     val rowCount = IntArray(h)
@@ -39,16 +49,19 @@ fun autoCropBitmap(src: Bitmap, maxDim: Int = 1600): Bitmap {
         rowCount[y] = rc
     }
 
-    val minRow = max(2, w / 80)
-    val minCol = max(2, h / 80)
-    var top = 0; while (top < h && rowCount[top] < minRow) top++
-    var bottom = h - 1; while (bottom > top && rowCount[bottom] < minRow) bottom--
-    var left = 0; while (left < w && colCount[left] < minCol) left++
-    var right = w - 1; while (right > left && colCount[right] < minCol) right--
+    val minRow = max(2, w / 90)
+    val minCol = max(2, h / 90)
+    fun firstPass(counts: IntArray, min: Int): Pair<Int, Int> {
+        var a = 0; while (a < counts.size && counts[a] < min) a++
+        var b = counts.lastIndex; while (b > a && counts[b] < min) b--
+        return a to b
+    }
+    var (top, bottom) = firstPass(rowCount, minRow)
+    var (left, right) = firstPass(colCount, minCol)
 
     // Add a small margin.
-    val marginX = ((right - left) * 0.03f).toInt().coerceAtLeast(4)
-    val marginY = ((bottom - top) * 0.03f).toInt().coerceAtLeast(4)
+    val marginX = ((right - left) * 0.025f).toInt().coerceAtLeast(6)
+    val marginY = ((bottom - top) * 0.025f).toInt().coerceAtLeast(6)
     left = (left - marginX).coerceAtLeast(0)
     top = (top - marginY).coerceAtLeast(0)
     right = (right + marginX).coerceAtMost(w - 1)
@@ -56,12 +69,21 @@ fun autoCropBitmap(src: Bitmap, maxDim: Int = 1600): Bitmap {
 
     val cw = (right - left + 1).coerceAtLeast(1)
     val ch = (bottom - top + 1).coerceAtLeast(1)
-    // If crop is too small or almost whole image, return scaled original.
     val areaRatio = (cw * ch).toFloat() / (w * h).toFloat()
-    if (areaRatio < 0.15f || areaRatio > 0.98f) return scaled
-    val out = Bitmap.createBitmap(scaled, left, top, cw, ch)
-    if (out !== scaled && scaled !== src) scaled.recycle()
-    return out
+    if (areaRatio < 0.12f || areaRatio > 0.985f) return null
+
+    // Map back if we scaled a different bitmap instance.
+    if (bmp === src) return Rect(left, top, right + 1, bottom + 1)
+    val sx = src.width.toFloat() / bmp.width.toFloat()
+    val sy = src.height.toFloat() / bmp.height.toFloat()
+    val mapped = Rect(
+        (left * sx).toInt().coerceIn(0, src.width - 2),
+        (top * sy).toInt().coerceIn(0, src.height - 2),
+        ((right + 1) * sx).toInt().coerceIn(1, src.width),
+        ((bottom + 1) * sy).toInt().coerceIn(1, src.height)
+    )
+    if (mapped.width() < 20 || mapped.height() < 20) return null
+    return mapped
 }
 
 private fun scaleForCrop(src: Bitmap, maxDim: Int): Bitmap {

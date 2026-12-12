@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.18
+
+- **Adjustable manual crop (OSS-style):** crop now uses a draggable crop rectangle (move box, drag corners/edges) with dimmed outside area and grid, instead of a fixed frame.
+- **Auto-crop suggestion:** opening adjust mode auto-suggests a crop around the card/photo; Auto/Reset let you refine quickly.
+- **Crop & detect code:** new Detect code action crops the selected area and runs barcode/QR detection on it (great for small/visible QR codes).
+- **Crop flow kept fast:** pinch-zoom/pan image, rotate, save; cropped image re-triggers code detection.
+- **Photo management polish:** clearer front/back reorder controls in editor.
+
 ## v0.1.17
 
 - **Code detection fixed (false 1D reads):** QR/Aztec/DataMatrix/PDF417 are detected first; 1D formats are used only as fallback with sanity checks, preventing noisy false barcodes from replacing a real QR.

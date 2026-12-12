@@ -368,6 +368,24 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
             file = f,
             canEdit = true,
             onClose = { viewPhoto = null },
+            onDetectCode = { bmp ->
+                scope.launch {
+                    val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Barcode.decodeAll(bmp) }
+                    if (found.isEmpty()) {
+                        actionMsg = "No code found in selected area. Adjust crop tighter around the code."
+                    } else if (found.size == 1) {
+                        val r = applyScans(card, found); store.upsert(r.first); actionMsg = r.second; viewPhoto = null
+                    } else {
+                        codePick = CodePickState(
+                            title = "${found.size} codes detected in crop",
+                            found = found,
+                            onPick = { s -> val r = applyScans(card, found, pick = s); store.upsert(r.first); actionMsg = r.second; codePick = null; viewPhoto = null },
+                            onKeepAll = { val r = applyScans(card, found, keepAll = true); store.upsert(r.first); actionMsg = r.second; codePick = null; viewPhoto = null },
+                            onCancel = { codePick = null }
+                        )
+                    }
+                }
+            },
             onSave = { bmp ->
                 store.replaceImage(card.id, photoName, bmp); photoVer++; viewPhoto = null
                 // re-detect after crop/save from viewer
@@ -478,6 +496,13 @@ fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
             file = f,
             canEdit = true,
             onClose = { viewPhoto = null },
+            onDetectCode = { bmp ->
+                scope.launch {
+                    val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Barcode.decodeAll(bmp) }
+                    if (found.isEmpty()) imgMsg = "No code found in selected area. Adjust crop tighter around the code."
+                    else { applyFound(found, "cropped area"); viewPhoto = null }
+                }
+            },
             onSave = { bmp ->
                 store.replaceImage(c.id, photoName, bmp); photoVer++; viewPhoto = null
                 val found = store.decodeImageCodes(c.id, photoName)
@@ -497,6 +522,13 @@ fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
             startInEdit = true,
             showAdjust = true,
             onClose = { runCatching { cropBmp.recycle() }; pendingCrop = null },
+            onDetectCode = { out ->
+                scope.launch {
+                    val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Barcode.decodeAll(out) }
+                    if (found.isEmpty()) imgMsg = "No code found in selected area. Adjust crop and try Detect code again."
+                    else applyFound(found, "camera crop")
+                }
+            },
             onConfirm = { out ->
                 val dir = java.io.File(ctx.filesDir, "cards/${c.id}").apply { mkdirs() }
                 val name = "cam_${System.currentTimeMillis()}.jpg"
@@ -614,6 +646,9 @@ fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
                                 val m = c.images.toMutableList(); val t = m[idx + 1]; m[idx + 1] = m[idx]; m[idx] = t; c = c.copy(images = m)
                             }.padding(horizontal = 6.dp, vertical = 2.dp), style = T.bodySmall)
                         }
+                        if (idx > 0) Text("Set front", color = Stream.Lime, style = T.bodySmall, modifier = Modifier.clickable {
+                            val m = c.images.toMutableList(); val item = m.removeAt(idx); m.add(0, item); c = c.copy(images = m)
+                        }.padding(top = 2.dp))
                     }
                 }
             }
@@ -997,7 +1032,7 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
             else -> {
                 Section("Sleeve") {
                     Text("Sleeve", style = T.titleLarge)
-                    Text("Version 0.1.17", style = T.bodyMedium)
+                    Text("Version 0.1.18", style = T.bodyMedium)
                     Text("A modern card wallet for passes, loyalty cards, tickets and IDs. Your data stays on this device.", style = T.bodySmall)
                 }
                 Section("Credits") {
