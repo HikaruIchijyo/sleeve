@@ -113,23 +113,48 @@ jobs:
             build/sleeve-${{ steps.ver.outputs.name }}.apk
             build/sleeve-${{ steps.ver.outputs.name }}.apk.sha256
 
+      - name: Build release notes
+        id: notes
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          NAME="${{ steps.ver.outputs.name }}"
+          PREV=$(git tag --sort=-v:refname | grep -E '^v[0-9]' | grep -v "^${TAG}$" | head -n1 || true)
+          NOTES=$(NAME="$NAME" python3 - <<'PY'
+          import pathlib, re, os
+          version = os.environ['NAME']
+          text = pathlib.Path('CHANGELOG.md').read_text()
+          pattern = re.compile(r'^##\s+' + re.escape(version) + r'\b.*?(?=^##\s+|\Z)', re.M|re.S)
+          m = pattern.search(text)
+          if m:
+              lines = m.group(0).strip().splitlines()
+              print('\n'.join(lines[1:]).strip())
+          else:
+              print('- Maintenance release.')
+          PY
+          )
+          {
+            echo "body<<EOF"
+            echo "Pre-release Sleeve **${TAG}**."
+            echo
+            echo "$NOTES"
+            echo
+            echo "Built by GitHub Actions from \`${GITHUB_SHA}\`."
+            if [ -n "$PREV" ]; then
+              echo
+              echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV}...${TAG}"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Publish pre-release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
           name: Sleeve ${{ steps.ver.outputs.tag }} (pre-release)
           prerelease: true
-          generate_release_notes: true
+          generate_release_notes: false
           fail_on_unmatched_files: true
           files: |
             build/sleeve-${{ steps.ver.outputs.name }}.apk
             build/sleeve-${{ steps.ver.outputs.name }}.apk.sha256
-          body: |
-            Pre-release Sleeve **${{ steps.ver.outputs.tag }}**.
-
-            - Offline-first pass/loyalty card wallet (QR, Code 128, EAN-13, Code 39, PDF417, Aztec, Data Matrix, UPC-A) via ZXing
-            - Stream UI (glass, glow, stacked pass pile, full-screen max-brightness code, move up/down, duplicate, delete, favourites, folders, search)
-            - R8-minified release APK, resources shrunk, no network permission
-
-            Built by GitHub Actions from `${{ github.sha }}`.
-            Derived from [OSS-DocumentScanner](https://github.com/Akylas/OSS-DocumentScanner) Card Wallet (MIT, (c) Martin Guillon).
+          body: ${{ steps.notes.outputs.body }}

@@ -754,7 +754,7 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                     Text("A modern card wallet for passes, loyalty cards, tickets and IDs. Your data stays on this device.", style = T.bodySmall)
                 }
                 Section("Credits") {
-                    Text("Derived from OSS-DocumentScanner Card Wallet (MIT) by Martin Guillon / Akylas.", style = T.bodySmall)
+                    Text("Inspired by OSS-DocumentScanner Card Wallet by Martin Guillon / Akylas. Clean rewrite; supports backup import.", style = T.bodySmall)
                     Text("Sleeve rework by HikaruIchijyo.", style = T.bodySmall)
                 }
             }

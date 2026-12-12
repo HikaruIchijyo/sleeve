@@ -491,7 +491,7 @@ class Store(private val ctx: Context) {
 
     data class ImportReport(val added: Int = 0, val updated: Int = 0, val skipped: Int = 0, val found: Int = 0)
 
-    /** Imports cards from an OSS DocumentScanner / OSS Card Wallet backup zip. */
+    /** Imports cards from an OSS Card Wallet (OSS-DocumentScanner) backup zip. */
     fun importOssBackup(bytes: ByteArray, merge: Boolean = importMerge): ImportReport = runCatching {
         val entries = mutableMapOf<String, ByteArray>()
         ZipInputStream(bytes.inputStream()).use { z ->

@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/icon.svg" width="128" height="128" alt="Sleeve icon" />
+
 # Sleeve
 
 **A modern, private card wallet for Android.**
@@ -83,10 +85,8 @@ CI builds and publishes release APKs from tags (`v*`) via GitHub Actions.
 
 ## Credits
 
-- [OSS-DocumentScanner](https://github.com/Akylas/OSS-DocumentScanner) (MIT) by Martin Guillon / Akylas — original Card Wallet inspiration.
+- [OSS-DocumentScanner](https://github.com/Akylas/OSS-DocumentScanner) by Martin Guillon / Akylas — inspiration for the Card Wallet concept. Sleeve is a clean Kotlin/Compose rewrite (not copied source code) and supports importing OSS Card Wallet backups.
 
 ## License
 
 [MIT](LICENSE) © HikaruIchijyo
-
-See also: [LICENSE-original](LICENSE-original) · [NOTICE.md](NOTICE.md)

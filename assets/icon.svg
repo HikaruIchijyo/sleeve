@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 108 108">
+  <defs>
+    <radialGradient id="bg" cx="54" cy="44" r="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#26331A"/>
+      <stop offset="1" stop-color="#0B0C0F"/>
+    </radialGradient>
+    <clipPath id="r"><rect x="0" y="0" width="108" height="108" rx="24"/></clipPath>
+  </defs>
+  <g clip-path="url(#r)">
+    <rect width="108" height="108" fill="url(#bg)"/>
+    <g transform="rotate(-14 54 74)">
+      <path fill="#5B7CFF" d="M38,24h32a5,5 0 0 1 5,5v32a5,5 0 0 1 -5,5h-32a5,5 0 0 1 -5,-5v-32a5,5 0 0 1 5,-5z"/>
+    </g>
+    <g transform="rotate(12 54 74)">
+      <path fill="#F5F1E8" d="M38,24h32a5,5 0 0 1 5,5v32a5,5 0 0 1 -5,5h-32a5,5 0 0 1 -5,-5v-32a5,5 0 0 1 5,-5z"/>
+    </g>
+    <path fill="#C7F24A" d="M38,28h32a5,5 0 0 1 5,5v32a5,5 0 0 1 -5,5h-32a5,5 0 0 1 -5,-5v-32a5,5 0 0 1 5,-5z"/>
+    <path fill="#0B0C0F" d="M42,36h3v9h-3zM47,36h2v9h-2zM51,36h4v9h-4zM57,36h2v9h-2zM61,36h3v9h-3z"/>
+    <path fill="#2B323B" fill-opacity="0.94" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="1.2" d="M30,60h48a4,4 0 0 1 4,4v14a6,6 0 0 1 -6,6h-44a6,6 0 0 1 -6,-6v-14a4,4 0 0 1 4,-4z"/>
+    <path fill="#FFFFFF" fill-opacity="0.22" d="M31,62h46v2h-46z"/>
+  </g>
+</svg>

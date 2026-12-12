@@ -2,6 +2,15 @@
 
 All notable changes to Sleeve are documented here.
 
+## 0.1.10 (pre-release)
+
+### Changed
+- Release notes now use the changelog entry for the version.
+- README now shows the app icon and clarifies attribution/licensing.
+
+### Fixed
+- Corrected attribution wording: Sleeve is a clean Kotlin/Compose rewrite inspired by OSS Card Wallet, with backup import compatibility.
+
 ## 0.1.9 (pre-release)
 
 ### Changed

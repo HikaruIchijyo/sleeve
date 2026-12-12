@@ -1,8 +1,8 @@
-This app is derived from the Card Wallet app in OSS-DocumentScanner
-(https://github.com/ossappscollective/OSS-DocumentScanner).
+# Notice
 
-MIT License
-Copyright (c) 2022 Martin Guillon
+Sleeve is an original Kotlin/Jetpack Compose implementation by HikaruIchijyo.
 
-The original MIT licence text is reproduced in reference/cardwallet/../../LICENSE-original
-and must remain with any substantial portion of the derived code.
+It was inspired by the Card Wallet concept in [OSS-DocumentScanner](https://github.com/Akylas/OSS-DocumentScanner) by Martin Guillon / Akylas.
+Sleeve does not copy OSS-DocumentScanner source code, but it supports importing OSS Card Wallet backup ZIP files for compatibility.
+
+OSS-DocumentScanner is MIT-licensed; see its upstream repository for its license and copyright.
