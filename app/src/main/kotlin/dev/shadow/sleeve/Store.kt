@@ -653,7 +653,12 @@ class Store(private val ctx: Context) {
         val ext = if (backupEncrypted) "sleeve" else "zip"
         val name = "sleeve-backup-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + "." + ext
         val mime = if (backupEncrypted) "application/octet-stream" else "application/zip"
-        val docUri = DocumentsContract.createDocument(ctx.contentResolver, folderUri, mime, name)
+        val parent = if (DocumentsContract.isTreeUri(folderUri)) {
+            DocumentsContract.buildDocumentUriUsingTree(folderUri, DocumentsContract.getTreeDocumentId(folderUri))
+        } else {
+            folderUri
+        }
+        val docUri = DocumentsContract.createDocument(ctx.contentResolver, parent, mime, name)
             ?: error("Couldn't create a backup file in that folder.")
         val bytes = backupBytes()
         try {

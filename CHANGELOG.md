@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.22
+
+- **Folder backup fix:** choosing a backup folder no longer fails with “backup location can’t be written to”. Folder backups now create timestamped files through the SAF tree-document URI (the fix for the tree-URI/`createDocument` mismatch).
+
 ## v0.1.21
 
 Backups that actually run, one clear backup screen, and fingerprint/face unlock.
