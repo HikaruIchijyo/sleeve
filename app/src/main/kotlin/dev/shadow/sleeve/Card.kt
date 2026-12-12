@@ -15,6 +15,7 @@ data class Card(
     val expiry: String = "", val created: Long = System.currentTimeMillis(),
     val fields: List<Field> = emptyList(),
     val images: List<String> = emptyList(),
+    val frontMode: String = "default", // default | photo | color
 ) {
     val formatLabel get() = FORMATS.firstOrNull { it.first == format }?.second ?: "Code"
     val hasCode get() = value.isNotBlank()
@@ -32,6 +33,7 @@ data class Card(
         put("folderId", folderId); put("favourite", favourite); put("expiry", expiry); put("created", created)
         put("fields", JSONArray().also { a -> fields.forEach { a.put(JSONObject().put("label", it.label).put("value", it.value)) } })
         put("images", JSONArray().also { a -> images.forEach { a.put(it) } })
+        put("frontMode", frontMode)
     }
 
     companion object {
@@ -54,6 +56,7 @@ data class Card(
                 fields = (0 until (fl?.length() ?: 0)).mapNotNull { fl?.optJSONObject(it) }
                     .map { Field(it.optString("label"), it.optString("value")) },
                 images = (0 until (imgs?.length() ?: 0)).mapNotNull { imgs?.optString(it) }.filter { it.isNotBlank() },
+                frontMode = o.optString("frontMode", "default"),
             )
         }
     }

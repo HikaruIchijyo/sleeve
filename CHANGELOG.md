@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.15
+
+- Auto-scan QR/barcodes from already-added photos when opening a card (and in editor).
+- Added per-card front view option: Default / Photo / Color card.
+- Expiry field now uses a calendar date picker (with clear).
+- Fixed expiry reminder mis-parsing year-only values (e.g. 2036) and triggering false notifications.
+
 ## v0.1.14
 
 - Auto-detect QR/barcode from added photos, camera captures, and imported PDFs.

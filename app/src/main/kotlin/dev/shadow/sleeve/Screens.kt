@@ -23,6 +23,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,9 +106,8 @@ fun WalletScreen(store: Store, onOpen: (Card) -> Unit) {
                         val totalH = cardH + peek * (list.size - 1).coerceAtLeast(0)
                         Box(Modifier.fillMaxWidth().height(totalH)) {
                             list.forEachIndexed { idx, c ->
-                                val img = c.images.firstOrNull()?.let { store.imageFile(c.id, it) }
                                 Box(Modifier.fillMaxWidth().padding(top = peek * idx)) {
-                                    PassCard(c, Modifier.fillMaxWidth(), imageFile = if (store.showCardImages) img else null, onLongClick = { moveCard = c }) { onOpen(c) }
+                                    PassCard(c, Modifier.fillMaxWidth(), imageFile = store.frontImageFile(c), onLongClick = { moveCard = c }) { onOpen(c) }
                                 }
                             }
                         }
@@ -115,8 +118,7 @@ fun WalletScreen(store: Store, onOpen: (Card) -> Unit) {
                     itemsIndexed(rows, key = { _, row -> row.joinToString("|") { it.id } }) { _, row ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             row.forEach { c ->
-                                val img = c.images.firstOrNull()?.let { store.imageFile(c.id, it) }
-                                PassCard(c, Modifier.weight(1f), imageFile = if (store.showCardImages) img else null, onLongClick = { moveCard = c }) { onOpen(c) }
+                                PassCard(c, Modifier.weight(1f), imageFile = store.frontImageFile(c), onLongClick = { moveCard = c }) { onOpen(c) }
                             }
                             if (row.size == 1) Spacer(Modifier.weight(1f))
                         }
@@ -124,14 +126,12 @@ fun WalletScreen(store: Store, onOpen: (Card) -> Unit) {
                 }
                 "list" -> {
                     itemsIndexed(list, key = { _, c -> c.id }) { _, c ->
-                        val img = c.images.firstOrNull()?.let { store.imageFile(c.id, it) }
-                        CardRow(c, if (store.showCardImages) img else null, onLongClick = { moveCard = c }) { onOpen(c) }
+                        CardRow(c, store.frontImageFile(c), onLongClick = { moveCard = c }) { onOpen(c) }
                     }
                 }
                 else -> {
                     itemsIndexed(list, key = { _, c -> c.id }) { _, c ->
-                        val img = c.images.firstOrNull()?.let { store.imageFile(c.id, it) }
-                        PassCard(c, Modifier.fillMaxWidth(), imageFile = if (store.showCardImages) img else null, onLongClick = { moveCard = c }) { onOpen(c) }
+                        PassCard(c, Modifier.fillMaxWidth(), imageFile = store.frontImageFile(c), onLongClick = { moveCard = c }) { onOpen(c) }
                     }
                 }
             }
@@ -171,6 +171,18 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
     var confirm by remember { mutableStateOf(false) }
     var viewPhoto by remember { mutableStateOf<String?>(null) }
     var photoVer by remember { mutableIntStateOf(0) }
+    var actionMsg by remember { mutableStateOf("") }
+    LaunchedEffect(card.id, card.images.size, card.value) {
+        if (card.value.isBlank() && card.images.isNotEmpty()) {
+            val scanned = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                card.images.firstNotNullOfOrNull { store.decodeImageCode(card.id, it) }
+            }
+            if (scanned != null) {
+                store.upsert(card.copy(value = scanned.value, format = scanned.format))
+                actionMsg = "Code detected from photo (${scanned.format.replace('_',' ')})."
+            }
+        }
+    }
     // Optional brightness boost + keep-awake while a card is on screen.
     DisposableEffect(store.cardBrightness) {
         val win = (ctx as Activity).window
@@ -188,8 +200,7 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
             RoundBtn(if (card.favourite) "♥" else "♡", "Toggle favourite", if (card.favourite) Stream.Lime else Stream.Text) { store.toggleFav(card) }
         }
         Spacer(Modifier.height(20.dp))
-        val front = card.images.firstOrNull()?.let { store.imageFile(card.id, it) }
-        PassCard(card, Modifier.fillMaxWidth(), foot = false, imageFile = front)
+        PassCard(card, Modifier.fillMaxWidth(), foot = false, imageFile = store.frontImageFile(card))
 
         if (card.images.isNotEmpty()) {
             Spacer(Modifier.height(16.dp))
@@ -243,7 +254,6 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
         }
         Spacer(Modifier.height(18.dp))
         var showShare by remember { mutableStateOf(false) }
-        var actionMsg by remember { mutableStateOf("") }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("Edit", onClick = onEdit)
             if (card.hasCode) Pill("Copy number", false) {
@@ -312,6 +322,17 @@ fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
     var imgMsg by remember { mutableStateOf("") }
     var viewPhoto by remember { mutableStateOf<String?>(null) }
     var photoVer by remember { mutableIntStateOf(0) }
+    LaunchedEffect(c.id, c.images.size, c.value) {
+        if (c.value.isBlank() && c.images.isNotEmpty()) {
+            val scanned = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                c.images.firstNotNullOfOrNull { store.decodeImageCode(c.id, it) }
+            }
+            if (scanned != null) {
+                c = c.copy(value = scanned.value, format = scanned.format)
+                imgMsg = "Code detected from photo (${scanned.format.replace('_',' ')})."
+            }
+        }
+    }
     val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val hit = runCatching {
@@ -405,9 +426,28 @@ fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
                 store.folders.forEach { f -> Chip(f.name, c.folderId == f.id) { c = c.copy(folderId = f.id) } }
             }
         }
-        GlassField("Expiry (optional)", c.expiry, { c = c.copy(expiry = it) })
+        var showExpiryPicker by remember { mutableStateOf(false) }
+        Text("Expiry (optional)", style = T.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Pill(if (c.expiry.isBlank()) "Pick date" else c.expiry, false) { showExpiryPicker = true }
+            if (c.expiry.isNotBlank()) Pill("Clear", false) { c = c.copy(expiry = "") }
+        }
+        if (showExpiryPicker) {
+            ExpiryPickerDialog(
+                initial = c.expiry,
+                onDismiss = { showExpiryPicker = false },
+                onPick = { ms -> c = c.copy(expiry = formatExpiryMillis(ms)); showExpiryPicker = false }
+            )
+        }
         Text("Photos / documents", style = T.bodySmall)
         Text("For ID cards, passports, or cards without a QR/barcode, attach photos or a PDF. Camera photos are auto-cropped (best effort).", style = T.bodySmall)
+        Text("Front view", style = T.bodySmall)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("default" to "Default", "photo" to "Photo", "color" to "Color card").forEach { (k, label) ->
+                Chip(label, c.frontMode == k) { c = c.copy(frontMode = k) }
+            }
+        }
+        Text("Choose whether this card shows its photo or a colorful blank card on the home screen.", style = T.bodySmall)
         val cameraUri = remember { mutableStateOf<Uri?>(null) }
         val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
             val uri = cameraUri.value
@@ -818,7 +858,7 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
             else -> {
                 Section("Sleeve") {
                     Text("Sleeve", style = T.titleLarge)
-                    Text("Version 0.1.14", style = T.bodyMedium)
+                    Text("Version 0.1.15", style = T.bodyMedium)
                     Text("A modern card wallet for passes, loyalty cards, tickets and IDs. Your data stays on this device.", style = T.bodySmall)
                 }
                 Section("Credits") {
@@ -915,4 +955,38 @@ private fun shareCardPdf(ctx: Context, store: Store, card: Card) {
     val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", out)
     val i = Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     ctx.startActivity(Intent.createChooser(i, "Share card PDF"))
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ExpiryPickerDialog(initial: String, onDismiss: () -> Unit, onPick: (Long) -> Unit) {
+    val state = rememberDatePickerState(initialSelectedDateMillis = parseExpiryMillis(initial) ?: System.currentTimeMillis())
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton({ state.selectedDateMillis?.let { onPick(it) } }) { Text("OK", color = Stream.Lime) } },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel", color = Stream.Muted) } }
+    ) { DatePicker(state = state) }
+}
+
+private fun formatExpiryMillis(ms: Long): String {
+    val cal = java.util.Calendar.getInstance().apply { timeInMillis = ms }
+    return java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(cal.time)
+}
+
+private fun parseExpiryMillis(raw: String): Long? {
+    val s = raw.trim()
+    if (s.isBlank()) return null
+    if (s.matches(Regex("\\d{4}"))) {
+        val y = s.toIntOrNull() ?: return null
+        return java.util.Calendar.getInstance().apply { clear(); set(java.util.Calendar.YEAR, y); set(java.util.Calendar.MONTH, java.util.Calendar.DECEMBER); set(java.util.Calendar.DAY_OF_MONTH, 31) }.timeInMillis
+    }
+    val formats = listOf("yyyy-MM-dd","dd/MM/yyyy","MM/dd/yyyy","dd.MM.yyyy","MM/yyyy","MM/yy","MMM yyyy","dd MMM yyyy","yyyy/MM/dd","yyyy-MM","MM-yyyy")
+    for (f in formats) {
+        val d = runCatching { java.text.SimpleDateFormat(f, java.util.Locale.US).apply { isLenient = false }.parse(s) }.getOrNull() ?: continue
+        val cal = java.util.Calendar.getInstance().apply { time = d }
+        val year = cal.get(java.util.Calendar.YEAR)
+        if (year !in 1990..2100) continue
+        return cal.timeInMillis
+    }
+    return null
 }

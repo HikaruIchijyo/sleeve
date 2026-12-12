@@ -277,6 +277,15 @@ class Store(private val ctx: Context) {
     }
 
     fun imageFile(cardId: String, name: String): File = File(ctx.filesDir, "cards/$cardId/$name")
+    fun primaryImageFile(card: Card): File? = card.images.firstOrNull()?.let { imageFile(card.id, it) }
+    fun frontImageFile(card: Card): File? {
+        val img = primaryImageFile(card) ?: return null
+        return when (card.frontMode) {
+            "color" -> null
+            "photo" -> img
+            else -> if (showCardImages) img else null
+        }
+    }
 
     fun addImageFromUri(cardId: String, uri: Uri): String? = runCatching {
         val dir = File(ctx.filesDir, "cards/$cardId").apply { mkdirs() }
