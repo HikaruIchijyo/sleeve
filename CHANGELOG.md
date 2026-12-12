@@ -4,12 +4,15 @@ All notable changes to Sleeve are documented here.
 
 ## 0.1.10 (pre-release)
 
+### Fixed
+- Duplicate cleanup dialog redesigned: actions are now clear separate rows (no overlapping buttons).
+- Photo viewer now supports rotation (↻) and saves rotated/cropped images.
+- Back/swipe from photo viewer stays in the image context (returns to editor/detail image list) instead of closing the whole screen.
+
 ### Changed
 - Release notes now use the changelog entry for the version.
 - README now shows the app icon and clarifies attribution/licensing.
-
-### Fixed
-- Corrected attribution wording: Sleeve is a clean Kotlin/Compose rewrite inspired by OSS Card Wallet, with backup import compatibility.
+- Attribution wording clarified: Sleeve is a clean Kotlin/Compose rewrite inspired by OSS Card Wallet, with backup import compatibility.
 
 ## 0.1.9 (pre-release)
 

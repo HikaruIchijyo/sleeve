@@ -119,19 +119,8 @@ jobs:
           TAG="${{ steps.ver.outputs.tag }}"
           NAME="${{ steps.ver.outputs.name }}"
           PREV=$(git tag --sort=-v:refname | grep -E '^v[0-9]' | grep -v "^${TAG}$" | head -n1 || true)
-          NOTES=$(NAME="$NAME" python3 - <<'PY'
-          import pathlib, re, os
-          version = os.environ['NAME']
-          text = pathlib.Path('CHANGELOG.md').read_text()
-          pattern = re.compile(r'^##\s+' + re.escape(version) + r'\b.*?(?=^##\s+|\Z)', re.M|re.S)
-          m = pattern.search(text)
-          if m:
-              lines = m.group(0).strip().splitlines()
-              print('\n'.join(lines[1:]).strip())
-          else:
-              print('- Maintenance release.')
-          PY
-          )
+          NOTES=$(awk -v ver="$NAME" '/^## /{if(found) exit; if(index($0, "## " ver)==1){found=1; next}} found{print}' CHANGELOG.md | awk 'NF{p=1} p{print}' | sed '/^[[:space:]]*$/{$d;}' | awk 'NF{print; found=1; next} found{print}')
+          if [ -z "$(echo "$NOTES" | tr -d '[:space:]')" ]; then NOTES="- Maintenance release."; fi
           {
             echo "body<<EOF"
             echo "Pre-release Sleeve **${TAG}**."

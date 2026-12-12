@@ -306,6 +306,7 @@ fun EditorScreen(initial: Card?, store: Store, onClose: () -> Unit) {
 
     val photoName = viewPhoto
     if (photoName != null) {
+        BackHandler { viewPhoto = null }
         val f = store.imageFile(c.id, photoName)
         PhotoViewer(
             file = f,
@@ -717,22 +718,30 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
                         val r = store.duplicateReport()
                         AlertDialog(
                             onDismissRequest = { showDup = false }, containerColor = Color(0xFF1B1E24),
-                            title = { Text("Duplicates", style = T.titleLarge) },
+                            title = { Text("Duplicate cleanup", style = T.titleLarge) },
                             text = {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("Duplicate card groups: ${r.cardGroups.size}\nDuplicate image groups: ${r.imageGroups.size}", style = T.bodyMedium)
-                                    val lines = (r.cardGroups.take(4).map { "Cards: " + it.joinToString { c -> c.title } } + r.imageGroups.take(4).map { "Images: " + it.joinToString { (c, n) -> "${c.title}/$n" } })
-                                    if (lines.isNotEmpty()) Text(lines.joinToString("\n"), style = T.bodySmall)
-                                    Text("Merge keeps one card and combines details/images. Clear removes extra duplicates. Image cleanup removes repeated image files.", style = T.bodySmall)
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text("Found ${r.cardGroups.size} duplicate card group(s) and ${r.imageGroups.size} duplicate image group(s).", style = T.bodyMedium)
+                                    val lines = (r.cardGroups.take(3).map { "Cards: " + it.joinToString { c -> c.title } } + r.imageGroups.take(3).map { "Images: " + it.joinToString { (c, n) -> "${c.title}/$n" } })
+                                    if (lines.isNotEmpty()) Text(lines.joinToString("\n"), style = T.bodySmall, color = Stream.Muted)
+                                    @Composable fun Action(label: String, desc: String, color: Color, onClick: () -> Unit) {
+                                        Column(Modifier.fillMaxWidth().glass().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp)) {
+                                            Text(label, style = T.bodyMedium, color = color)
+                                            Text(desc, style = T.bodySmall)
+                                        }
+                                    }
+                                    Action("Merge duplicate cards", "Keep one card per group and combine details/images.") {
+                                        val n = store.mergeDuplicateCards(); msg = if (n > 0) "Merged $n duplicate card(s)." else "No duplicate cards to merge."; dupSummary = ""; showDup = false
+                                    }
+                                    Action("Remove extra duplicate cards", "Keep the first copy and delete the rest.") {
+                                        val n = store.clearDuplicateCards(); msg = if (n > 0) "Removed $n duplicate card(s)." else "No duplicate cards to remove."; dupSummary = ""; showDup = false
+                                    }
+                                    Action("Remove duplicate images", "Delete repeated image files inside cards.") {
+                                        val n = store.removeDuplicateImages(); msg = if (n > 0) "Removed $n duplicate image(s)." else "No duplicate images to remove."; dupSummary = ""; showDup = false
+                                    }
                                 }
                             },
-                            confirmButton = {
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    TextButton({ val n = store.mergeDuplicateCards(); msg = if (n > 0) "Merged $n duplicate card(s)." else "No duplicate cards to merge."; dupSummary = ""; showDup = false }) { Text("Merge duplicate cards", color = Stream.Lime) }
-                                    TextButton({ val n = store.clearDuplicateCards(); msg = if (n > 0) "Removed $n duplicate card(s)." else "No duplicate cards to remove."; dupSummary = ""; showDup = false }) { Text("Clear duplicate cards", color = Stream.Coral) }
-                                    TextButton({ val n = store.removeDuplicateImages(); msg = if (n > 0) "Removed $n duplicate image(s)." else "No duplicate images to remove."; dupSummary = ""; showDup = false }) { Text("Remove duplicate images", color = Stream.Lime) }
-                                }
-                            },
+                            confirmButton = {},
                             dismissButton = { TextButton({ showDup = false }) { Text("Leave as is", color = Stream.Muted) } }
                         )
                     }
@@ -750,7 +759,7 @@ fun SettingsCategoryScreen(cat: String, store: Store, onImported: (String?) -> U
             else -> {
                 Section("Sleeve") {
                     Text("Sleeve", style = T.titleLarge)
-                    Text("Version 0.1.9", style = T.bodyMedium)
+                    Text("Version 0.1.10", style = T.bodyMedium)
                     Text("A modern card wallet for passes, loyalty cards, tickets and IDs. Your data stays on this device.", style = T.bodySmall)
                 }
                 Section("Credits") {
