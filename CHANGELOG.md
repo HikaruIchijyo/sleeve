@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.19
+
+- **Build fix:** fixed crop editor compile issues (gesture API + crop init order) so v0.1.18 features ship in CI.
+
 ## v0.1.18
 
 - **Adjustable manual crop (OSS-style):** crop now uses a draggable crop rectangle (move box, drag corners/edges) with dimmed outside area and grid, instead of a fixed frame.

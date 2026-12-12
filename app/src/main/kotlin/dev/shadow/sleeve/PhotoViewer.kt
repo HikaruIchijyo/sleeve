@@ -99,10 +99,6 @@ fun CropEditor(
     var cropRect by remember { mutableStateOf<RectF?>(null) }
     var activeDrag by remember { mutableStateOf(DragMode.NONE) }
 
-    LaunchedEffect(boxSize, edit, rot) {
-        if (edit && boxSize.width > 0 && boxSize.height > 0 && cropRect == null) ensureCropRect()
-    }
-
     fun imageBounds(): RectF {
         val bw = rotated.width.toFloat(); val bh = rotated.height.toFloat()
         val vw = boxSize.width.toFloat().coerceAtLeast(1f); val vh = boxSize.height.toFloat().coerceAtLeast(1f)
@@ -132,6 +128,10 @@ fun CropEditor(
         } else defaultCropRect()
         cropRect = d
         return d
+    }
+
+    LaunchedEffect(boxSize, edit, rot) {
+        if (edit && boxSize.width > 0 && boxSize.height > 0 && cropRect == null) ensureCropRect()
     }
 
     fun resetView() {
@@ -245,9 +245,9 @@ fun CropEditor(
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull() ?: break
                         if (!change.pressed) break
-                        val centroid = event.calculateCentroid(useCurrent = true)
-                        val pan = event.calculatePan(useCurrent = true)
-                        val zoom = event.calculateZoom(useCurrent = true)
+                        val centroid = event.calculateCentroid()
+                        val pan = event.calculatePan()
+                        val zoom = event.calculateZoom()
                         val moved = change.positionChanged()
                         if (moved || zoom != 1f) {
                             if (event.changes.size > 1) {
