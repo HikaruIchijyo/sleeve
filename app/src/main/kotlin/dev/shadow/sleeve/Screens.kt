@@ -465,6 +465,8 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
     var pinErr by remember { mutableStateOf("") }
     var revealed by remember(card.id) { mutableStateOf(false) }
     var bodyUnlocked by remember(card.id) { mutableStateOf(!card.locked) }
+    var showShare by remember { mutableStateOf(false) }
+    var sharePdfDetails by remember { mutableStateOf(false) }
     val codeHidden = card.locked && store.hasPin() && !bodyUnlocked
 
     fun askPinThen(action: () -> Unit) {
@@ -531,7 +533,10 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             RoundBtn("‹", "Back", onClick = onBack)
-            RoundBtn(if (card.favourite) "♥" else "♡", "Toggle favourite", if (card.favourite) Stream.Lime else Stream.Text) { store.toggleFav(card) }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                RoundBtn("↗", "Share card", onClick = { withUnlock { showShare = true } })
+                RoundBtn(if (card.favourite) "♥" else "♡", "Toggle favourite", if (card.favourite) Stream.Lime else Stream.Text) { store.toggleFav(card) }
+            }
         }
         Spacer(Modifier.height(20.dp))
         PassCard(card, Modifier.fillMaxWidth(), foot = false, imageFile = store.frontImageFile(card))
@@ -658,8 +663,6 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
             }
         }
         Spacer(Modifier.height(18.dp))
-        var showShare by remember { mutableStateOf(false) }
-        var sharePdfDetails by remember { mutableStateOf(false) }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("Edit", onClick = onEdit)
             if (card.hasCode) Pill("Copy number", false) {
@@ -678,7 +681,6 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
                 val s = store.autoStyleFromPhoto(card.id)
                 if (s != null) { store.upsert(card.copy(style = s)); actionMsg = "Accent matched to photo" } else actionMsg = "Could not read a colour from the photo"
             }
-            Pill("Share", false) { showShare = true }
             if (card.images.isNotEmpty()) Pill(if (scanBusy) "Detecting..." else "Re-detect code", false) { runDetect(force = true) }
             Pill("Duplicate", false) { store.duplicate(card); onBack() }
             Pill("Move up", false) { actionMsg = if (store.move(card.id, -1)) "Moved up" else "Already at top" }
@@ -690,16 +692,14 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
             ModalBottomSheet(
                 onDismissRequest = { showShare = false },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                containerColor = Color.Transparent,
+                containerColor = Color(0xFF14161B),
                 contentColor = Stream.Text,
                 dragHandle = {
                     Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(width = 44.dp, height = 5.dp).clip(CircleShape).background(Color(0x66FFFFFF)))
                 }
             ) {
                 Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 18.dp)
-                        .glass(RoundedCornerShape(28.dp), strong = true)
-                        .padding(horizontal = 18.dp, vertical = 20.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 32.dp).padding(top = 8.dp, bottom = 38.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -707,7 +707,7 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
                         Text("Share this card as text, images, or PDF.", style = T.bodySmall)
                     }
                     Row(
-                        Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color(0xFF202329)).border(1.dp, Color(0x2AFFFFFF), RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -722,16 +722,16 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
                         )
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.weight(1f).heightIn(min = 48.dp).glass(CircleShape).clickable { showShare = false; shareCardText(ctx, card) }.padding(horizontal = 8.dp), Alignment.Center) {
+                        Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape).background(Color(0xFF202329)).clickable { showShare = false; shareCardText(ctx, card) }.padding(horizontal = 8.dp), Alignment.Center) {
                             Text("Text", style = T.labelLarge, color = Stream.Text)
                         }
-                        Box(Modifier.weight(1f).heightIn(min = 48.dp).glass(CircleShape).clickable { showShare = false; shareCardImage(ctx, store, card) }.padding(horizontal = 8.dp), Alignment.Center) {
+                        Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape).background(Color(0xFF202329)).clickable { showShare = false; shareCardImage(ctx, store, card) }.padding(horizontal = 8.dp), Alignment.Center) {
                             Text("Images", style = T.labelLarge, color = Stream.Text)
                         }
                         Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape).background(Stream.Lime).clickable { showShare = false; shareCardPdf(ctx, store, card, sharePdfDetails) }.padding(horizontal = 8.dp), Alignment.Center) {
                             Text("PDF", style = T.labelLarge, color = Stream.OnLime)
                         }
-                        Box(Modifier.weight(1f).heightIn(min = 48.dp).glass(CircleShape).clickable { showShare = false }.padding(horizontal = 8.dp), Alignment.Center) {
+                        Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape).background(Color(0xFF202329)).clickable { showShare = false }.padding(horizontal = 8.dp), Alignment.Center) {
                             Text("Cancel", style = T.labelLarge, color = Stream.Muted)
                         }
                     }

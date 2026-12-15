@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.25
+
+- **Share is at the top:** the card detail screen now has a Share button beside Favourite, so you no longer need to scroll the action row to find it. The duplicate Share pill was removed from the lower row. Locked cards still ask to unlock before sharing.
+- **Readable share sheet:** the share bottom sheet now uses solid, opaque surfaces instead of translucent glass, so the screen behind no longer shows through and the text is easy to read. The layout stays compact: title, PDF-details toggle, and `Text | Images | PDF | Cancel` on one line.
+
 ## v0.1.24
 
 - **Share popup redesigned:** share is now a glass bottom sheet (cleaner, easier to reach) with actions on one line: `Text | Images | PDF | Cancel`.
