@@ -51,9 +51,11 @@ jobs:
           fi
           NAME="${TAG#v}"
           if [ "$NAME" = "1.0.0" ]; then STABLE=true; else STABLE=false; fi
+          if [ "$STABLE" = "true" ]; then RELNAME="Sleeve $TAG"; else RELNAME="Sleeve $TAG (pre-release)"; fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
           echo "stable=$STABLE" >> "$GITHUB_OUTPUT"
+          echo "relname=$RELNAME" >> "$GITHUB_OUTPUT"
           echo "Building $TAG (versionName=$NAME, stable=$STABLE)"
 
       - name: Build release (R8 minify + shrink)
@@ -155,7 +157,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
-          name: Sleeve ${{ steps.ver.outputs.tag }}${{ steps.ver.outputs.stable == 'true' && '' || ' (pre-release)' }}
+          name: ${{ steps.ver.outputs.relname }}
           prerelease: ${{ steps.ver.outputs.stable != 'true' }}
           generate_release_notes: false
           fail_on_unmatched_files: true
