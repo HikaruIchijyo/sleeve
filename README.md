@@ -8,7 +8,7 @@
 
 Keep passes, loyalty cards, IDs, and tickets in one place — offline, on your device.
 
-[![Release](https://img.shields.io/github/v/release/HikaruIchijyo/sleeve?include_prereleases&label=release)](https://github.com/HikaruIchijyo/sleeve/releases)
+[![Release](https://img.shields.io/github/v/release/HikaruIchijyo/sleeve?label=release)](https://github.com/HikaruIchijyo/sleeve/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-2ea44f.svg)](LICENSE)
 [![Android](https://img.shields.io/badge/Android-26%2B-3DDC84?logo=android&logoColor=white)](#build)
 

@@ -49,7 +49,7 @@ fun RoundBtn(glyph: String, desc: String, tint: Color = Stream.Text, onClick: ()
 @Composable
 fun IconRoundBtn(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, tint: Color = Stream.Text, onClick: () -> Unit) {
     Box(Modifier.size(46.dp).glass(CircleShape).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = desc }, Alignment.Center) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
     }
 }
 
