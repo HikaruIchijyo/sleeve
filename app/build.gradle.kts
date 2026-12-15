@@ -9,7 +9,7 @@ android {
     defaultConfig {
         applicationId = "dev.shadow.sleeve"
         minSdk = 26; targetSdk = 35
-        versionCode = 25; versionName = "0.1.25"
+        versionCode = 26; versionName = "1.0.0"
     }
     buildTypes { release { isMinifyEnabled = true; isShrinkResources = true
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")) } }
@@ -25,6 +25,7 @@ dependencies {
     // Biometric 1.1.0 pulls an old fragment; ActivityResult APIs need >= 1.3.0.
     implementation("androidx.fragment:fragment:1.8.5")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.ui:ui")
     implementation("com.google.zxing:core:3.5.3")

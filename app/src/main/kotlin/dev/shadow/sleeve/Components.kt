@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -42,6 +43,13 @@ fun Pill(text: String, primary: Boolean = true, modifier: Modifier = Modifier, o
 fun RoundBtn(glyph: String, desc: String, tint: Color = Stream.Text, onClick: () -> Unit) {
     Box(Modifier.size(46.dp).glass(CircleShape).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = desc }, Alignment.Center) {
         Text(glyph, color = tint, style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+    }
+}
+
+@Composable
+fun IconRoundBtn(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, tint: Color = Stream.Text, onClick: () -> Unit) {
+    Box(Modifier.size(46.dp).glass(CircleShape).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = desc }, Alignment.Center) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
     }
 }
 

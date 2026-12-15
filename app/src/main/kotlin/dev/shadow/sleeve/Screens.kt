@@ -30,6 +30,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.rememberDatePickerState
@@ -534,7 +536,7 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             RoundBtn("‹", "Back", onClick = onBack)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                RoundBtn("↗", "Share card", onClick = { withUnlock { showShare = true } })
+                IconRoundBtn(Icons.Filled.Share, "Share card") { withUnlock { showShare = true } }
                 RoundBtn(if (card.favourite) "♥" else "♡", "Toggle favourite", if (card.favourite) Stream.Lime else Stream.Text) { store.toggleFav(card) }
             }
         }
@@ -728,8 +730,8 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
                         Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape).background(Color(0xFF202329)).clickable { showShare = false; shareCardImage(ctx, store, card) }.padding(horizontal = 8.dp), Alignment.Center) {
                             Text("Images", style = T.labelLarge, color = Stream.Text)
                         }
-                        Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape).background(Stream.Lime).clickable { showShare = false; shareCardPdf(ctx, store, card, sharePdfDetails) }.padding(horizontal = 8.dp), Alignment.Center) {
-                            Text("PDF", style = T.labelLarge, color = Stream.OnLime)
+                        Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape).background(Color(0xFF202329)).clickable { showShare = false; shareCardPdf(ctx, store, card, sharePdfDetails) }.padding(horizontal = 8.dp), Alignment.Center) {
+                            Text("PDF", style = T.labelLarge, color = Stream.Text)
                         }
                         Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape).background(Color(0xFF202329)).clickable { showShare = false }.padding(horizontal = 8.dp), Alignment.Center) {
                             Text("Cancel", style = T.labelLarge, color = Stream.Muted)

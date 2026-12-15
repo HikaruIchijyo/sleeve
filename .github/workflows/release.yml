@@ -1,4 +1,4 @@
-name: Build & Pre-release
+name: Build & Release
 
 on:
   push:
@@ -50,9 +50,11 @@ jobs:
             [ -n "$TAG" ] || TAG="v0.1.0"
           fi
           NAME="${TAG#v}"
+          if [ "$NAME" = "1.0.0" ]; then STABLE=true; else STABLE=false; fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
-          echo "Building $TAG (versionName=$NAME)"
+          echo "stable=$STABLE" >> "$GITHUB_OUTPUT"
+          echo "Building $TAG (versionName=$NAME, stable=$STABLE)"
 
       - name: Build release (R8 minify + shrink)
         run: gradle :app:assembleRelease --no-daemon
@@ -119,18 +121,25 @@ jobs:
           TAG="${{ steps.ver.outputs.tag }}"
           NAME="${{ steps.ver.outputs.name }}"
           PREV=$(git tag --sort=-v:refname | grep -E '^v[0-9]' | grep -v "^${TAG}$" | head -n1 || true)
-          NOTES=$(NAME="$NAME" python3 - <<'PY'
+          STABLE="${{ steps.ver.outputs.stable }}"
+          if [ "$STABLE" = "true" ]; then
+            NOTES=$(cat CHANGELOG.md)
+            HEADER="Sleeve **${TAG}** — first stable release. Full changelog below."
+          else
+            NOTES=$(NAME="$NAME" python3 - <<'PY'
           import os, re, pathlib
           ver = os.environ["NAME"]
           text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
           m = re.search(r'^##\s+v?' + re.escape(ver) + r'\s*$\n(.*?)(?=^##\s+|\Z)', text, re.S | re.M)
           print((m.group(1).strip() if m else ""))
           PY
-          )
-          if [ -z "$(echo "$NOTES" | tr -d '[:space:]')" ]; then NOTES="- Maintenance release."; fi
+            )
+            if [ -z "$(echo "$NOTES" | tr -d '[:space:]')" ]; then NOTES="- Maintenance release."; fi
+            HEADER="Pre-release Sleeve **${TAG}**."
+          fi
           {
             echo "body<<EOF"
-            echo "Pre-release Sleeve **${TAG}**."
+            echo "$HEADER"
             echo
             echo "$NOTES"
             echo
@@ -142,12 +151,12 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Publish pre-release
+      - name: Publish release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
-          name: Sleeve ${{ steps.ver.outputs.tag }} (pre-release)
-          prerelease: true
+          name: Sleeve ${{ steps.ver.outputs.tag }}${{ steps.ver.outputs.stable == 'true' && '' || ' (pre-release)' }}
+          prerelease: ${{ steps.ver.outputs.stable != 'true' }}
           generate_release_notes: false
           fail_on_unmatched_files: true
           files: |

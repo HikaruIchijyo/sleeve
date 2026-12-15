@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.0.0
+
+First stable release. Everything below is included in this release.
+
+- **Real share icon:** the Share button on the card detail screen now uses the standard Material share icon instead of the `↗` text glyph.
+- **Consistent share sheet:** PDF is styled the same neutral way as Text, Images and Cancel — no action is singled out as "recommended".
+- **Share at the top, readable sheet:** Share sits beside Favourite at the top of the detail screen, and the share sheet uses solid, opaque surfaces so text stays readable. Locked cards still require unlock before sharing.
+- Complete history from v0.1.25 through v0.1.1 is below.
+
 ## v0.1.25
 
 - **Share is at the top:** the card detail screen now has a Share button beside Favourite, so you no longer need to scroll the action row to find it. The duplicate Share pill was removed from the lower row. Locked cards still ask to unlock before sharing.
