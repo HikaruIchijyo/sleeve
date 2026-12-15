@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.23
+
+- **PDF share fixed:** includes both front and back photos (never drops the back), places photos at the top, adds a new page instead of skipping, and names the file after the card.
+- **Image share fixed:** shares both attached photos (front/back) as multiple images instead of only the first.
+- **Share options:** new “Include details in PDF” toggle (off = photos only for printing, on = photos + name/QR/details).
+- **Lock screen:** fixed unreadable black lock-screen text.
+
 ## v0.1.22
 
 - **Folder backup fix:** choosing a backup folder no longer fails with “backup location can’t be written to”. Folder backups now create timestamped files through the SAF tree-document URI (the fix for the tree-URI/`createDocument` mismatch).

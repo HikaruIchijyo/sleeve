@@ -263,7 +263,7 @@ private fun LockScreen(store: Store, onUnlock: () -> Unit, promptDevice: ((Strin
         Modifier.fillMaxSize().padding(horizontal = 28.dp),
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("Sleeve is locked", style = MaterialTheme.typography.headlineSmall)
+        Text("Sleeve is locked", style = MaterialTheme.typography.titleLarge, color = Stream.Text)
         Spacer(Modifier.height(6.dp))
         Text(
             when (method) {
@@ -272,6 +272,7 @@ private fun LockScreen(store: Store, onUnlock: () -> Unit, promptDevice: ((Strin
                 else -> "Unlock with your fingerprint, face or screen lock."
             },
             style = MaterialTheme.typography.bodySmall,
+            color = Stream.Muted,
         )
         Spacer(Modifier.height(22.dp))
         if (pinMode) {

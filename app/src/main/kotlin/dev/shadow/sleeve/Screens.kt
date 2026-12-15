@@ -656,6 +656,7 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
         }
         Spacer(Modifier.height(18.dp))
         var showShare by remember { mutableStateOf(false) }
+        var sharePdfDetails by remember { mutableStateOf(false) }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("Edit", onClick = onEdit)
             if (card.hasCode) Pill("Copy number", false) {
@@ -685,12 +686,27 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
         if (showShare) AlertDialog(
             onDismissRequest = { showShare = false }, containerColor = Color(0xFF1B1E24),
             title = { Text("Share card", style = T.titleLarge) },
-            text = { Text("Share this card as text, image, or PDF.", style = T.bodyMedium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Share this card as text, images, or PDF.", style = T.bodyMedium)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Include details in PDF", style = T.titleMedium)
+                            Text("Name, QR and fields. Off = photos only.", style = T.bodySmall)
+                        }
+                        Switch(
+                            sharePdfDetails,
+                            { sharePdfDetails = it },
+                            colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime),
+                        )
+                    }
+                }
+            },
             confirmButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton({ showShare = false; shareCardText(ctx, card) }) { Text("Text", color = Stream.Lime) }
-                    TextButton({ showShare = false; shareCardImage(ctx, store, card) }) { Text("Image", color = Stream.Lime) }
-                    TextButton({ showShare = false; shareCardPdf(ctx, store, card) }) { Text("PDF", color = Stream.Lime) }
+                    TextButton({ showShare = false; shareCardImage(ctx, store, card) }) { Text("Images", color = Stream.Lime) }
+                    TextButton({ showShare = false; shareCardPdf(ctx, store, card, sharePdfDetails) }) { Text("PDF", color = Stream.Lime) }
                 }
             },
             dismissButton = { TextButton({ showShare = false }) { Text("Cancel", color = Stream.Muted) } }
@@ -1745,6 +1761,11 @@ private fun DupActionRow(label: String, desc: String, color: Color, onClick: () 
     }
 }
 
+private fun safeFileName(name: String): String {
+    val clean = name.trim().replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").replace(Regex("\\s+"), " ").trim('.', ' ')
+    return clean.take(80).ifBlank { "card" }
+}
+
 private fun shareCardText(ctx: Context, card: Card) {
     val text = buildString {
         appendLine(card.title)
@@ -1760,25 +1781,44 @@ private fun shareCardText(ctx: Context, card: Card) {
 
 private fun shareCardImage(ctx: Context, store: Store, card: Card) {
     val dir = java.io.File(ctx.cacheDir, "share").apply { mkdirs() }
-    val out = java.io.File(dir, "card_${card.id.take(8)}.png")
-    val bmp: android.graphics.Bitmap? = when {
-        card.images.isNotEmpty() -> {
-            val f = store.imageFile(card.id, card.images.first())
-            BitmapFactory.decodeFile(f.path)
+    dir.listFiles()?.forEach { if (it.name.startsWith("cardimg_")) runCatching { it.delete() } }
+    val base = safeFileName(card.title.ifBlank { "card" })
+    val uris = ArrayList<Uri>()
+    if (card.images.isNotEmpty()) {
+        card.images.forEachIndexed { idx, name ->
+            val src = store.imageFile(card.id, name)
+            val bmp = runCatching { BitmapFactory.decodeFile(src.path) }.getOrNull() ?: return@forEachIndexed
+            val label = when {
+                card.images.size == 1 -> ""
+                idx == 0 -> "-front"
+                idx == 1 -> "-back"
+                else -> "-${idx + 1}"
+            }
+            val out = java.io.File(dir, "cardimg_${base}${label}.png")
+            java.io.FileOutputStream(out).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            uris += androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", out)
         }
-        card.hasCode -> {
-            val square = card.format in listOf("QR_CODE", "AZTEC", "DATA_MATRIX")
-            Barcode.renderBitmap(card.value, card.format, 1200, if (square) 1200 else 600)
+    } else if (card.hasCode) {
+        val square = card.format in listOf("QR_CODE", "AZTEC", "DATA_MATRIX")
+        val bmp = Barcode.renderBitmap(card.value, card.format, 1200, if (square) 1200 else 600)
+        if (bmp != null) {
+            val out = java.io.File(dir, "cardimg_${base}-code.png")
+            java.io.FileOutputStream(out).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            uris += androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", out)
         }
-        else -> null
     }
-    if (bmp == null) {
-        shareCardText(ctx, card); return
+    if (uris.isEmpty()) { shareCardText(ctx, card); return }
+    val intent = if (uris.size == 1) {
+        Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
+    } else {
+        Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
     }
-    java.io.FileOutputStream(out).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
-    val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", out)
-    val i = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    ctx.startActivity(Intent.createChooser(i, "Share card image"))
+    intent.type = "image/*"
+    intent.putExtra(Intent.EXTRA_SUBJECT, card.title)
+    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    intent.clipData = android.content.ClipData.newUri(ctx.contentResolver, "Sleeve images", uris[0])
+    for (i in 1 until uris.size) intent.clipData?.addItem(android.content.ClipData.Item(uris[i]))
+    ctx.startActivity(Intent.createChooser(intent, "Share card images"))
 }
 
 private fun pinShortcut(ctx: Context, card: Card): String {
@@ -1797,49 +1837,102 @@ private fun pinShortcut(ctx: Context, card: Card): String {
         .getOrDefault("Could not add the shortcut")
 }
 
-private fun shareCardPdf(ctx: Context, store: Store, card: Card) {
+private fun shareCardPdf(ctx: Context, store: Store, card: Card, includeDetails: Boolean) {
     val dir = java.io.File(ctx.cacheDir, "share").apply { mkdirs() }
-    val out = java.io.File(dir, "card_${card.id.take(8)}.pdf")
+    val base = safeFileName(card.title.ifBlank { "card" })
+    val out = java.io.File(dir, "${base}.pdf")
     val doc = android.graphics.pdf.PdfDocument()
-    val pageInfo = android.graphics.pdf.PdfDocument.PageInfo.Builder(595, 842, 1).create()
-    val page = doc.startPage(pageInfo)
-    val canvas = page.canvas
-    val paint = android.graphics.Paint().apply { color = android.graphics.Color.BLACK; textSize = 18f; isAntiAlias = true }
-    var y = 50f
-    fun line(s: String, size: Float = 16f, bold: Boolean = false) {
+    val pageWidth = 595
+    val pageHeight = 842
+    val margin = 40f
+    val contentW = pageWidth - margin * 2
+    val bottom = pageHeight - margin
+    var pageNum = 1
+    var page = doc.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+    var canvas = page.canvas
+    var y = margin
+    val paint = android.graphics.Paint().apply { color = android.graphics.Color.BLACK; isAntiAlias = true }
+
+    fun newPage() {
+        doc.finishPage(page)
+        pageNum += 1
+        page = doc.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+        canvas = page.canvas
+        y = margin
+    }
+    fun ensure(space: Float) { if (y + space > bottom && y > margin) newPage() }
+    fun line(s: String, size: Float = 14f, bold: Boolean = false, gap: Float = 8f) {
+        if (s.isBlank()) return
         paint.textSize = size
         paint.typeface = if (bold) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
-        canvas.drawText(s, 40f, y, paint)
-        y += size + 10f
+        ensure(size + gap)
+        canvas.drawText(s, margin, y + size, paint)
+        y += size + gap
     }
-    line(card.title.ifBlank { "Card" }, 24f, true)
-    if (card.org.isNotBlank()) line(card.org, 14f, false)
-    line("Type: ${card.type}", 14f, false)
-    if (card.value.isNotBlank()) line("Code (${card.formatLabel}): ${card.value}", 14f, false)
-    if (card.expiry.isNotBlank()) line("Expiry: ${card.expiry}", 14f, false)
-    if (card.notes.isNotBlank()) line("Notes: ${card.notes}", 13f, false)
-    y += 10f
-    val codeBmp: android.graphics.Bitmap? = if (card.hasCode) {
-        val square = card.format in listOf("QR_CODE", "AZTEC", "DATA_MATRIX")
-        Barcode.renderBitmap(card.value, card.format, 900, if (square) 900 else 450)
-    } else null
-    if (codeBmp != null) {
-        val maxW = 515f; val ratio = maxW / codeBmp.width.toFloat()
-        val h = (codeBmp.height * ratio).coerceAtMost(260f)
-        val w = (h / codeBmp.height.toFloat()) * codeBmp.width.toFloat()
-        canvas.drawBitmap(codeBmp, null as android.graphics.Rect?, android.graphics.RectF(40f, y, 40f + w, y + h), null)
-        y += h + 16f
-    }
-    card.images.take(2).forEach { name ->
-        val f = store.imageFile(card.id, name)
-        val bmp = runCatching { BitmapFactory.decodeFile(f.path) }.getOrNull() ?: return@forEach
-        val maxW = 515f; val maxH = 260f
+    fun drawBitmapFit(bmp: android.graphics.Bitmap, maxW: Float, maxH: Float, gap: Float = 12f) {
         val scale = minOf(maxW / bmp.width.toFloat(), maxH / bmp.height.toFloat(), 1f)
-        val w = bmp.width * scale; val h = bmp.height * scale
-        if (y + h > 800f) return@forEach
-        canvas.drawBitmap(bmp, null as android.graphics.Rect?, android.graphics.RectF(40f, y, 40f + w, y + h), null)
-        y += h + 12f
+        val w = bmp.width * scale
+        val h = bmp.height * scale
+        ensure(h + gap)
+        val left = margin + ((maxW - w) / 2f).coerceAtLeast(0f)
+        canvas.drawBitmap(bmp, null, android.graphics.RectF(left, y, left + w, y + h), null)
+        y += h + gap
     }
+
+    // Images at top (all attached photos), front/back side by side when there are two.
+    val bitmaps = card.images.mapNotNull { name ->
+        val f = store.imageFile(card.id, name)
+        runCatching { BitmapFactory.decodeFile(f.path) }.getOrNull()
+    }
+    if (bitmaps.size == 2) {
+        val gap = 12f
+        val maxW = (contentW - gap) / 2f
+        val maxH = 320f
+        val scales = bitmaps.map { minOf(maxW / it.width.toFloat(), maxH / it.height.toFloat(), 1f) }
+        val h = maxOf(bitmaps[0].height * scales[0], bitmaps[1].height * scales[1])
+        ensure(h + 12f)
+        var x = margin
+        bitmaps.forEachIndexed { i, bmp ->
+            val s = scales[i]
+            val w = bmp.width * s
+            val bh = bmp.height * s
+            val top = y + ((h - bh) / 2f).coerceAtLeast(0f)
+            canvas.drawBitmap(bmp, null, android.graphics.RectF(x, top, x + w, top + bh), null)
+            x += maxW + gap
+        }
+        y += h + 12f
+    } else {
+        bitmaps.forEach { bmp ->
+            val maxH = if (bitmaps.size == 1) 420f else 300f
+            drawBitmapFit(bmp, contentW, maxH)
+        }
+    }
+
+    if (includeDetails) {
+        if (bitmaps.isNotEmpty()) y += 4f
+        line(card.title.ifBlank { "Card" }, 22f, true, 10f)
+        if (card.org.isNotBlank()) line(card.org, 13f, false)
+        line("Type: ${card.type}", 13f, false)
+        if (card.value.isNotBlank()) line("Code (${card.formatLabel}): ${card.value}", 13f, false)
+        if (card.expiry.isNotBlank()) line("Expiry: ${card.expiry}", 13f, false)
+        if (card.notes.isNotBlank()) line("Notes: ${card.notes}", 12f, false)
+        val codeBmp: android.graphics.Bitmap? = if (card.hasCode) {
+            val square = card.format in listOf("QR_CODE", "AZTEC", "DATA_MATRIX")
+            Barcode.renderBitmap(card.value, card.format, 900, if (square) 900 else 450)
+        } else null
+        if (codeBmp != null) {
+            y += 6f
+            drawBitmapFit(codeBmp, contentW, 240f, 8f)
+        }
+    } else if (bitmaps.isEmpty() && card.hasCode) {
+        // Photos-only PDF but no photos: include the code so the PDF isn't empty.
+        val codeBmp = run {
+            val square = card.format in listOf("QR_CODE", "AZTEC", "DATA_MATRIX")
+            Barcode.renderBitmap(card.value, card.format, 900, if (square) 900 else 450)
+        }
+        if (codeBmp != null) drawBitmapFit(codeBmp, contentW, 260f, 8f)
+    }
+
     doc.finishPage(page)
     java.io.FileOutputStream(out).use { doc.writeTo(it) }
     doc.close()
