@@ -34,6 +34,8 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
@@ -444,6 +446,7 @@ private fun applyScans(current: Card, found: List<Barcode.Scanned>, keepAll: Boo
     val next = if (keepAll) current.addCodes(entries).withPrimaryCode(chosen) else current.withPrimaryCode(chosen)
     return next to if (entries.size == 1) "Code detected (${chosen.label()})." else "Selected ${chosen.label()} code."
 }
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Unit) {
     val ctx = LocalContext.current; val view = LocalView.current
@@ -683,13 +686,31 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
             Pill("Trash", false) { confirm = true }
         }
         if (actionMsg.isNotBlank()) { Spacer(Modifier.height(8.dp)); Text(actionMsg, style = T.bodySmall, color = Stream.Lime) }
-        if (showShare) AlertDialog(
-            onDismissRequest = { showShare = false }, containerColor = Color(0xFF1B1E24),
-            title = { Text("Share card", style = T.titleLarge) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Share this card as text, images, or PDF.", style = T.bodyMedium)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        if (showShare) {
+            ModalBottomSheet(
+                onDismissRequest = { showShare = false },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                containerColor = Color.Transparent,
+                contentColor = Stream.Text,
+                dragHandle = {
+                    Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(width = 44.dp, height = 5.dp).clip(CircleShape).background(Color(0x66FFFFFF)))
+                }
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 18.dp)
+                        .glass(RoundedCornerShape(28.dp), strong = true)
+                        .padding(horizontal = 18.dp, vertical = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Share card", style = T.titleLarge)
+                        Text("Share this card as text, images, or PDF.", style = T.bodySmall)
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Column(Modifier.weight(1f).padding(end = 12.dp)) {
                             Text("Include details in PDF", style = T.titleMedium)
                             Text("Name, QR and fields. Off = photos only.", style = T.bodySmall)
@@ -700,17 +721,23 @@ fun DetailScreen(card: Card, store: Store, onBack: () -> Unit, onEdit: () -> Uni
                             colors = SwitchDefaults.colors(checkedTrackColor = Stream.Lime, checkedThumbColor = Stream.OnLime),
                         )
                     }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.weight(1f).heightIn(min = 48.dp).glass(CircleShape).clickable { showShare = false; shareCardText(ctx, card) }.padding(horizontal = 8.dp), Alignment.Center) {
+                            Text("Text", style = T.labelLarge, color = Stream.Text)
+                        }
+                        Box(Modifier.weight(1f).heightIn(min = 48.dp).glass(CircleShape).clickable { showShare = false; shareCardImage(ctx, store, card) }.padding(horizontal = 8.dp), Alignment.Center) {
+                            Text("Images", style = T.labelLarge, color = Stream.Text)
+                        }
+                        Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape).background(Stream.Lime).clickable { showShare = false; shareCardPdf(ctx, store, card, sharePdfDetails) }.padding(horizontal = 8.dp), Alignment.Center) {
+                            Text("PDF", style = T.labelLarge, color = Stream.OnLime)
+                        }
+                        Box(Modifier.weight(1f).heightIn(min = 48.dp).glass(CircleShape).clickable { showShare = false }.padding(horizontal = 8.dp), Alignment.Center) {
+                            Text("Cancel", style = T.labelLarge, color = Stream.Muted)
+                        }
+                    }
                 }
-            },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton({ showShare = false; shareCardText(ctx, card) }) { Text("Text", color = Stream.Lime) }
-                    TextButton({ showShare = false; shareCardImage(ctx, store, card) }) { Text("Images", color = Stream.Lime) }
-                    TextButton({ showShare = false; shareCardPdf(ctx, store, card, sharePdfDetails) }) { Text("PDF", color = Stream.Lime) }
-                }
-            },
-            dismissButton = { TextButton({ showShare = false }) { Text("Cancel", color = Stream.Muted) } }
-        )
+            }
+        }
         }
     }
     val pick = codePick
@@ -1879,33 +1906,24 @@ private fun shareCardPdf(ctx: Context, store: Store, card: Card, includeDetails:
         y += h + gap
     }
 
-    // Images at top (all attached photos), front/back side by side when there are two.
+    // Images at top (all attached photos), full width for easy printing/reading.
     val bitmaps = card.images.mapNotNull { name ->
         val f = store.imageFile(card.id, name)
         runCatching { BitmapFactory.decodeFile(f.path) }.getOrNull()
     }
-    if (bitmaps.size == 2) {
-        val gap = 12f
-        val maxW = (contentW - gap) / 2f
-        val maxH = 320f
-        val scales = bitmaps.map { minOf(maxW / it.width.toFloat(), maxH / it.height.toFloat(), 1f) }
-        val h = maxOf(bitmaps[0].height * scales[0], bitmaps[1].height * scales[1])
-        ensure(h + 12f)
-        var x = margin
-        bitmaps.forEachIndexed { i, bmp ->
-            val s = scales[i]
-            val w = bmp.width * s
-            val bh = bmp.height * s
-            val top = y + ((h - bh) / 2f).coerceAtLeast(0f)
-            canvas.drawBitmap(bmp, null, android.graphics.RectF(x, top, x + w, top + bh), null)
-            x += maxW + gap
-        }
-        y += h + 12f
-    } else {
-        bitmaps.forEach { bmp ->
-            val maxH = if (bitmaps.size == 1) 420f else 300f
-            drawBitmapFit(bmp, contentW, maxH)
-        }
+    bitmaps.forEach { bmp ->
+        val usableH = bottom - margin
+        val scale = minOf(contentW / bmp.width.toFloat(), usableH / bmp.height.toFloat(), 1f)
+        val w = bmp.width * scale
+        val h = bmp.height * scale
+        if (y + h > bottom && y > margin) newPage()
+        // If it still doesn't fit on a fresh page, scale down to the page.
+        val fitScale = if (h > usableH) minOf(contentW / bmp.width.toFloat(), usableH / bmp.height.toFloat()) else scale
+        val fw = bmp.width * fitScale
+        val fh = bmp.height * fitScale
+        val left = margin + ((contentW - fw) / 2f).coerceAtLeast(0f)
+        canvas.drawBitmap(bmp, null, android.graphics.RectF(left, y, left + fw, y + fh), null)
+        y += fh + 12f
     }
 
     if (includeDetails) {

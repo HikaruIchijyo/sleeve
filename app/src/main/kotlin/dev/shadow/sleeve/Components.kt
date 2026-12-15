@@ -198,8 +198,7 @@ fun SelectionBadge(selected: Boolean, modifier: Modifier = Modifier) {
 @Composable
 fun Dock(onWallet: () -> Unit, onAdd: () -> Unit, onSettings: () -> Unit, current: String, modifier: Modifier = Modifier) {
     Row(
-        modifier.padding(bottom = 18.dp).clip(CircleShape).background(Brush.verticalGradient(listOf(Color(0xFF20252B), Color(0xF0181A1F))))
-            .border(1.dp, Color(0x26FFFFFF), CircleShape).padding(8.dp),
+        modifier.padding(bottom = 18.dp).glass(CircleShape, strong = true).padding(8.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         DockItem("▤", "Wallet", current == "wallet", onWallet)

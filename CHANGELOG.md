@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.24
+
+- **Share popup redesigned:** share is now a glass bottom sheet (cleaner, easier to reach) with actions on one line: `Text | Images | PDF | Cancel`.
+- **PDF photos bigger:** attached card photos render full-width at the top (front/back stacked) instead of tiny side-by-side, making printed ID photos readable.
+- **Bottom UI glass:** bottom dock uses the glass style for a more consistent look.
+
 ## v0.1.23
 
 - **PDF share fixed:** includes both front and back photos (never drops the back), places photos at the top, adds a new page instead of skipping, and names the file after the card.
